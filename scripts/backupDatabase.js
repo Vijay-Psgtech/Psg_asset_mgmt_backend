@@ -7,10 +7,11 @@ const { pipeline } = require('node:stream/promises');
 const { createWriteStream } = require('node:fs');
 const {
   encryptedBackupStream,
-  localMongoDatabase,
+  mongoDatabaseName,
   parseEncryptionKey,
 } = require('../utils/encryptedBackup');
 const logger = require('../utils/logger');
+const objectStorage = require('../utils/objectStorage');
 
 const backupPattern = /^asset-manager-\d{8}T\d{6}Z-[a-f0-9]{6}\.ambak$/;
 
@@ -50,12 +51,29 @@ async function removeExpiredBackups(directory, retentionDays, now = Date.now()) 
   return removed;
 }
 
+async function removeExpiredObjectBackups(prefix, retentionDays, now = Date.now(), env = process.env) {
+  const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
+  const objects = await objectStorage.listObjects(prefix, env);
+  const expiredKeys = objects
+    .filter((object) => object.Key && backupPattern.test(path.posix.basename(object.Key)))
+    .filter((object) => object.LastModified && object.LastModified.getTime() < cutoff)
+    .map((object) => object.Key);
+  await Promise.all(expiredKeys.map((key) => objectStorage.deleteObject(key, env)));
+  return expiredKeys.length;
+}
+
 async function backupDatabase(env = process.env) {
   const sourceUri = env.BACKUP_SOURCE_URI || env.MONGO_URI;
   if (!sourceUri) throw new Error('BACKUP_SOURCE_URI or MONGO_URI is required');
-  const database = localMongoDatabase(sourceUri);
+  const database = mongoDatabaseName(sourceUri);
   const key = parseEncryptionKey(env.BACKUP_ENCRYPTION_KEY);
   const retentionDays = getPositiveInteger(env.BACKUP_RETENTION_DAYS, 'BACKUP_RETENTION_DAYS', 15);
+  const objectStorageConfigured = objectStorage.isConfigured(env);
+  const remoteBackupRequired = env.BACKUP_S3_REQUIRED === 'true'
+    || (env.NODE_ENV === 'production' && env.BACKUP_S3_REQUIRED !== 'false');
+  if (remoteBackupRequired && !objectStorageConfigured) {
+    throw new Error('OBJECT_STORAGE_BUCKET is required for production off-site backups');
+  }
   const backupDirectory = path.resolve(env.BACKUP_DIR || path.join(__dirname, '..', 'backups'));
   const executable = env.MONGODUMP_BIN || 'mongodump';
   const configDirectory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'asset-manager-mongodump-'));
@@ -87,8 +105,25 @@ async function backupDatabase(env = process.env) {
     }
     await fs.promises.rename(partialPath, outputPath);
     const removed = await removeExpiredBackups(backupDirectory, retentionDays);
+    let removedRemote = 0;
+    if (objectStorageConfigured) {
+      const backupPrefix = objectStorage.objectKeyForEnv(env, env.BACKUP_S3_PREFIX || 'backups');
+      await objectStorage.putObject({
+        key: `${backupPrefix}/${filename}`,
+        body: fs.createReadStream(outputPath),
+        contentType: 'application/octet-stream',
+        env,
+      });
+      removedRemote = await removeExpiredObjectBackups(`${backupPrefix}/`, retentionDays, Date.now(), env);
+    }
     const stats = await fs.promises.stat(outputPath);
-    logger.info('database_backup_created', { filename, sizeBytes: stats.size, removedExpiredBackups: removed });
+    logger.info('database_backup_created', {
+      filename,
+      sizeBytes: stats.size,
+      removedExpiredBackups: removed,
+      remoteUploaded: objectStorageConfigured,
+      removedExpiredRemoteBackups: removedRemote,
+    });
   } catch (error) {
     await fs.promises.rm(partialPath, { force: true });
     throw error;
@@ -108,4 +143,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { backupDatabase, removeExpiredBackups };
+module.exports = { backupDatabase, removeExpiredBackups, removeExpiredObjectBackups };

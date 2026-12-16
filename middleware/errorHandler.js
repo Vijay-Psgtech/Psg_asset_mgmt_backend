@@ -6,7 +6,8 @@ function notFoundHandler(req, res, next) {
 }
 
 function errorHandler(err, req, res, next) {
-  const status = err.status || 500;
+  const status = err.status
+    || (err.code === 11000 ? 409 : ['ValidationError', 'CastError'].includes(err.name) ? 400 : 500);
 
   if (status >= 500) {
     logger.error('http_request_failed', {

@@ -29,12 +29,19 @@ const licenseSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true }, // e.g. "Adobe Creative Cloud"
     licenseKey: { type: String, trim: true },
     vendor: { type: String, trim: true },
+    vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', default: null },
     category: { type: String, trim: true }, // e.g. "Design", "Productivity", "Security"
     seats: { type: Number, required: true, min: 1, default: 1 },
     purchaseDate: { type: Date },
     expirationDate: { type: Date },
     cost: { type: Number, min: 0 },
     notes: { type: String, trim: true },
+    productEdition: { type: String, trim: true },
+    licenseType: { type: String, enum: ['subscription', 'perpetual', 'volume', 'open_source', 'other'], default: 'subscription' },
+    purchaseOrder: { type: String, trim: true },
+    renewalTerm: { type: String, trim: true },
+    supportContact: { type: String, trim: true },
+    currency: { type: String, trim: true, uppercase: true, default: 'INR', maxlength: 3 },
     seatAssignments: [seatAssignmentSchema],
   },
   { timestamps: true }

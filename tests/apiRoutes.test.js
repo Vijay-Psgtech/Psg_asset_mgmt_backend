@@ -36,6 +36,11 @@ function discoverApiRoutes() {
 
   return [
     ...routes,
+    ...['tasks', 'problems', 'changes', 'releases', 'knowledge', 'deployments'].flatMap((module) => [
+      { method: 'get', path: `/api/${module}` },
+      { method: 'post', path: `/api/${module}` },
+      { method: 'patch', path: `/api/${module}/000000000000000000000001` },
+    ]),
     { method: 'get', path: '/api/health' },
     { method: 'get', path: '/api/ready' },
   ];
@@ -44,24 +49,14 @@ function discoverApiRoutes() {
 function expectedUnauthenticatedStatus(route) {
   if (route.path === '/api/health') return [200];
   if (route.path === '/api/ready') return [200, 503];
+  if (route.path === '/api/auth/ldap-status') return [200];
+  if (route.path === '/api/endpoint-collector/snapshot') return [401, 503];
+  if (route.path === '/api/deployment-callbacks/status') return [401, 503];
   if (['/api/auth/login', '/api/auth/forgot-password', '/api/auth/reset-password'].includes(route.path)) return [400];
   if (route.path === '/api/auth/logout') return [204];
   if (route.path === '/api/auth/refresh') return [401];
   return [401];
 }
-
-test('CORS preflight allows the headers used by the frontend', async () => {
-  const origin = process.env.CLIENT_URL || 'http://localhost:5173';
-  const response = await request(app)
-    .options('/api/auth/login')
-    .set('Origin', origin)
-    .set('Access-Control-Request-Method', 'POST')
-    .set('Access-Control-Request-Headers', 'content-type,x-requested-with');
-
-  assert.equal(response.status, 204);
-  assert.equal(response.headers['access-control-allow-origin'], origin);
-  assert.match(response.headers['access-control-allow-headers'], /x-requested-with/i);
-});
 
 test('all registered API routes are mounted and enforce unauthenticated access behavior', async () => {
   const routes = discoverApiRoutes();

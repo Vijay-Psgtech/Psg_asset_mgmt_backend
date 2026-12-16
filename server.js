@@ -1,13 +1,26 @@
 require('dotenv').config();
-const mongoose = require('mongoose');
 const { configureJwtSecrets } = require('./utils/jwtSecrets');
+const { startMaintenanceScheduler } = require('./utils/maintenanceScheduler');
+const { startWarrantyReminderScheduler } = require('./utils/warrantyReminderScheduler');
+const { startEmailQueueScheduler } = require('./utils/emailQueueScheduler');
 const logger = require('./utils/logger');
+const objectStorage = require('./utils/objectStorage');
+const { connectRateLimitRedis } = require('./utils/rateLimitRedis');
 
 configureJwtSecrets();
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.REDIS_URL) throw new Error('REDIS_URL is required in production for shared rate limits');
+  objectStorage.validateConfiguration();
+  if (!process.env.ENDPOINT_COLLECTOR_SIGNING_SECRET || Buffer.byteLength(process.env.ENDPOINT_COLLECTOR_SIGNING_SECRET) < 32) {
+    throw new Error('ENDPOINT_COLLECTOR_SIGNING_SECRET must contain at least 32 characters in production');
+  }
+  if (!process.env.DEPLOYMENT_CALLBACK_SIGNING_SECRET || Buffer.byteLength(process.env.DEPLOYMENT_CALLBACK_SIGNING_SECRET) < 32) {
+    throw new Error('DEPLOYMENT_CALLBACK_SIGNING_SECRET must contain at least 32 characters in production');
+  }
+}
 
 const app = require('./app');
 const connectDB = require('./config/db');
-const { migrateAssetTagIndexes } = require('./scripts/migrateAssetTagIndexes');
 
 if (!process.env.MONGO_URI) {
   process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/asset-manager';
@@ -40,9 +53,11 @@ function listenOn(port, ports) {
 }
 
 connectDB()
-  .then(async () => {
-    const migration = await migrateAssetTagIndexes(mongoose.connection.collection('assets'));
-    logger.info('asset_tag_indexes_migrated', migration);
+  .then(() => connectRateLimitRedis())
+  .then(() => {
+    startMaintenanceScheduler();
+    startWarrantyReminderScheduler();
+    startEmailQueueScheduler();
     listenOn(candidatePorts[0], candidatePorts.slice(1));
   })
   .catch((err) => {

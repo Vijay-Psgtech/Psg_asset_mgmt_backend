@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const CATEGORIES = ['Laptop', 'Desktop', 'Monitor', 'Phone', 'Tablet', 'Server', 'Networking', 'Peripheral', 'Software License', 'Other'];
-const STATUSES = ['available', 'assigned', 'in_maintenance', 'retired', 'lost', 'byod', 'deleted'];
+const STATUSES = ['available', 'assigned', 'in_maintenance', 'retired', 'lost', 'byod', 'archived', 'deleted', 'disposed'];
 const DOCUMENT_CATEGORIES = ['invoice', 'warranty', 'manual', 'insurance', 'other'];
 
 const documentSchema = new mongoose.Schema(
@@ -22,29 +22,32 @@ const documentSchema = new mongoose.Schema(
 const assetSchema = new mongoose.Schema(
   {
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
-    assetTag: { type: String, required: true }, // e.g. AST-000123
+    assetTag: { type: String, required: true, index: true }, // e.g. AST-000123
     name: { type: String, required: true, trim: true },
-    category: { type: String, required: true, trim: true },
+    category: { type: String, trim: true, maxlength: 80, required: true },
     brand: { type: String, trim: true },
     model: { type: String, trim: true },
+    customFields: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} },
     serialNumber: { type: String, trim: true, index: true },
+    serialNumberNormalized: { type: String, select: false },
     status: { type: String, enum: STATUSES, default: 'available', index: true },
+    disposedAt: { type: Date, default: null },
+    nextAuditAt: { type: Date, default: null },
+    lastAuditedAt: { type: Date, default: null },
+    archivedAt: { type: Date, default: null },
+    archivedFromStatus: { type: String, enum: STATUSES, default: null },
+    deletedAt: { type: Date, default: null },
+    deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    deletedFromStatus: { type: String, enum: STATUSES, default: null },
 
     purchaseDate: { type: Date },
     purchaseCost: { type: Number, min: 0 },
     vendor: { type: String, trim: true },
+    vendorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor', default: null },
     warrantyExpiry: { type: Date },
 
     location: { type: String, trim: true },
     notes: { type: String, trim: true },
-    customFields: {
-      type: [{
-        key: { type: String, required: true },
-        label: { type: String, required: true },
-        value: { type: mongoose.Schema.Types.Mixed },
-      }],
-      default: [],
-    },
 
     currentAssignment: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },
 
@@ -56,8 +59,22 @@ const assetSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-assetSchema.index({ assetTag: 1 }, { unique: true });
+assetSchema.index({ institution: 1, assetTag: 1 }, { unique: true });
+assetSchema.index(
+  { institution: 1, serialNumberNormalized: 1 },
+  {
+    name: 'institution_serialNumberNormalized_unique',
+    unique: true,
+    partialFilterExpression: { serialNumberNormalized: { $type: 'string' } },
+  },
+);
 assetSchema.index({ name: 'text', brand: 'text', model: 'text', serialNumber: 'text', assetTag: 'text' });
+
+assetSchema.pre('validate', function normalizeSerialNumber() {
+  const serialNumber = String(this.serialNumber || '').trim();
+  this.serialNumber = serialNumber || undefined;
+  this.serialNumberNormalized = serialNumber ? serialNumber.toLocaleLowerCase('en-US') : undefined;
+});
 
 assetSchema.virtual('isUnderWarranty').get(function isUnderWarranty() {
   return this.warrantyExpiry ? this.warrantyExpiry.getTime() > Date.now() : false;

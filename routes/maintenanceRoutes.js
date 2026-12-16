@@ -10,7 +10,7 @@ const {
 
 const { requireAuth, requireRole } = require('../middleware/auth');
 
-router.use(requireAuth, requireRole('admin', 'superadmin'));
+router.use(requireAuth, requireRole('service_technician', 'admin', 'superadmin'));
 
 router.get('/', getMaintenanceRecords);
 router.get('/:id', getMaintenanceRecord);

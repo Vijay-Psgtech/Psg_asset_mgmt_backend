@@ -4,9 +4,10 @@ const { recordAudit } = require('../utils/audit');
 const { ValidationError, ConflictError, NotFoundError, ForbiddenError } = require('../utils/errors');
 
 const ROLE_MENU_DEFAULTS = {
-  superadmin: ['dashboard', 'super-dashboard', 'my-assets', 'requestable-items', 'requirements', 'assets', 'all-assets', 'add-asset', 'deployed-assets', 'ready-assets', 'pending-assets', 'undeployable-assets', 'byod-assets', 'archived-assets', 'requestable-assets', 'audit-due', 'checkin-due', 'scan-asset', 'quick-scan-checkin', 'bulk-checkout', 'requested-assets', 'deleted-assets', 'scanner-audit', 'assignments', 'maintenance', 'inventory', 'accessories', 'consumables', 'licenses', 'documents', 'components', 'kits', 'import', 'settings', 'custom-fields', 'status-labels', 'categories', 'reports', 'people', 'all-users', 'my-profile', 'audit-log'],
-  admin: ['dashboard', 'assets', 'all-assets', 'add-asset', 'deployed-assets', 'ready-assets', 'pending-assets', 'undeployable-assets', 'byod-assets', 'archived-assets', 'requestable-assets', 'audit-due', 'checkin-due', 'scan-asset', 'quick-scan-checkin', 'bulk-checkout', 'requested-assets', 'deleted-assets', 'scanner-audit', 'assignments', 'maintenance', 'requirements', 'inventory', 'accessories', 'consumables', 'licenses', 'documents', 'components', 'kits', 'reports', 'import', 'profile', 'audit-log', 'my-assets', 'requestable-items', 'custom-fields'],
-  asset_user: ['my-assets', 'requestable-items', 'requested-items', 'maintenance', 'documents'],
+  superadmin: ['dashboard', 'super-dashboard', 'my-assets', 'requestable-items', 'requirements', 'assets', 'all-assets', 'add-asset', 'deployed-assets', 'ready-assets', 'pending-assets', 'undeployable-assets', 'byod-assets', 'archived-assets', 'requestable-assets', 'audit-due', 'checkin-due', 'scan-asset', 'quick-scan-checkin', 'bulk-checkout', 'requested-assets', 'deleted-assets', 'scanner-audit', 'qr-labels', 'assignments', 'maintenance', 'inventory', 'accessories', 'consumables', 'licenses', 'documents', 'components', 'kits', 'vendors', 'endpoint-inventory', 'approvals', 'tickets', 'tasks', 'problems', 'changes', 'releases', 'knowledge-base', 'deployment-tracking', 'setup-config', 'import', 'settings', 'custom-fields', 'status-labels', 'categories', 'reports', 'people', 'all-users', 'my-profile', 'audit-log', 'module-settings'],
+  admin: ['dashboard', 'assets', 'all-assets', 'add-asset', 'deployed-assets', 'ready-assets', 'pending-assets', 'undeployable-assets', 'byod-assets', 'archived-assets', 'requestable-assets', 'audit-due', 'checkin-due', 'scan-asset', 'quick-scan-checkin', 'bulk-checkout', 'requested-assets', 'deleted-assets', 'scanner-audit', 'qr-labels', 'assignments', 'maintenance', 'requirements', 'reports', 'documents', 'components', 'kits', 'vendors', 'endpoint-inventory', 'approvals', 'tickets', 'tasks', 'problems', 'changes', 'releases', 'knowledge-base', 'deployment-tracking', 'setup-config', 'import', 'profile', 'audit-log', 'my-assets', 'requestable-items', 'module-settings'],
+  service_technician: ['service-dashboard', 'maintenance', 'tickets', 'tasks', 'problems', 'changes', 'releases', 'knowledge-base', 'my-profile'],
+  asset_user: ['my-assets', 'requestable-items', 'requested-items', 'maintenance', 'documents', 'approvals', 'tickets', 'tasks', 'changes', 'knowledge-base'],
 };
 
 const ALLOWED_MENU_KEYS = new Set(Object.values(ROLE_MENU_DEFAULTS).flat());
@@ -42,10 +43,10 @@ function assertAdminCanManageUser(admin, user, changes = {}) {
   ].filter(Boolean);
 
   if (!institutionId) throw new ForbiddenError('Select an institution before managing users');
-  if (user.role !== 'asset_user' || !userInstitutionIds.includes(institutionId)) {
+  if (!['asset_user', 'service_technician'].includes(user.role) || !userInstitutionIds.includes(institutionId)) {
     throw new NotFoundError('User not found');
   }
-  if (changes.role !== undefined && changes.role !== 'asset_user') {
+  if (changes.role !== undefined && !['asset_user', 'service_technician'].includes(changes.role)) {
     throw new ForbiddenError('Admins cannot assign elevated user roles');
   }
   if (changes.institutionId !== undefined && changes.institutionId !== institutionId) {
@@ -64,6 +65,13 @@ exports.list = async (req, res, next) => {
       if (!institutionId) throw new ForbiddenError('Select an institution before managing users');
       filter.$and = [{
         $or: [{ institution: institutionId }, { institutions: institutionId }],
+      }];
+    } else if (req.user?.role === 'superadmin' && req.query.institutionId !== undefined) {
+      if (typeof req.query.institutionId !== 'string' || !/^[a-fA-F0-9]{24}$/.test(req.query.institutionId)) {
+        throw new ValidationError('institutionId must be a valid institution id');
+      }
+      filter.$and = [{
+        $or: [{ institution: req.query.institutionId }, { institutions: req.query.institutionId }],
       }];
     }
     if (role && role !== 'all') filter.role = role;
@@ -89,10 +97,10 @@ exports.create = async (req, res, next) => {
     const role = req.body.role || 'asset_user';
     const normalizedEmail = email.toLowerCase().trim();
 
-    if (req.user?.role === 'admin' && role !== 'asset_user') {
-      throw new ForbiddenError('Admins can create asset-user accounts only');
+    if (req.user?.role === 'admin' && !['asset_user', 'service_technician'].includes(role)) {
+      throw new ForbiddenError('Admins can create asset-user accounts only; service-technician accounts may also be created');
     }
-    if (!['asset_user', 'admin', 'superadmin'].includes(role)) {
+    if (!['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin'].includes(role)) {
       throw new ValidationError('Invalid user role');
     }
     if (await User.exists({ email: normalizedEmail })) {
@@ -159,7 +167,7 @@ exports.update = async (req, res, next) => {
       user.institutions = institutionId ? Array.from(new Set([...(user.institutions || []), institutionId])).map((id) => id.toString()) : user.institutions || [];
     }
     if (req.body.role !== undefined) {
-      if (!['asset_user', 'admin', 'superadmin'].includes(req.body.role)) throw new ValidationError('Invalid user role');
+      if (!['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin'].includes(req.body.role)) throw new ValidationError('Invalid user role');
       if (user._id.equals(req.user._id) && req.body.role !== 'superadmin') throw new ValidationError('You cannot remove your own superadmin role');
       user.role = req.body.role;
       if (req.body.menuAccess === undefined) {
@@ -169,7 +177,10 @@ exports.update = async (req, res, next) => {
     if (req.body.menuAccess !== undefined) {
       user.menuAccess = resolveMenuAccess(user.role, req.body.menuAccess);
     }
-    if (req.body.active !== undefined) user.active = Boolean(req.body.active);
+    if (req.body.active !== undefined) {
+      if (typeof req.body.active !== 'boolean') throw new ValidationError('active must be a boolean');
+      user.active = req.body.active;
+    }
     if (req.body.password !== undefined) {
       if (req.body.password.length < 8 || req.body.password.length > 128) {
         throw new ValidationError('Password must be between 8 and 128 characters');

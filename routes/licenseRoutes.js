@@ -11,13 +11,15 @@ const {
 } = require('../controllers/licenseController');
 
 const { requireAuth, requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const { licenseSchema, licenseUpdateSchema } = require('../utils/schemas');
 
 router.use(requireAuth, requireRole('admin', 'superadmin'));
 
 router.get('/', getLicenses);
 router.get('/:id', getLicense);
-router.post('/', createLicense);
-router.patch('/:id', updateLicense);
+router.post('/', validate(licenseSchema), createLicense);
+router.patch('/:id', validate(licenseUpdateSchema), updateLicense);
 router.delete('/:id', deleteLicense);
 router.post('/:id/checkout', checkoutSeat);
 router.delete('/:id/seats/:seatId', checkinSeat);

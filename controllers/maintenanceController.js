@@ -1,5 +1,6 @@
 const Maintenance = require('../models/Maintenance');
 const Asset = require('../models/Asset');
+const { ValidationError } = require('../utils/errors');
 const { notifyCurrentAssignee, notifySafely } = require('../utils/notifications');
 const { scopeInstitution } = require('../utils/institutionScope');
 
@@ -83,6 +84,9 @@ exports.createMaintenanceRecord = async (req, res, next) => {
   try {
     const { assetId, type, title, description, vendor, cost, startDate, dueDate, status, priority, assignee, team, recurring, notes } = req.body;
 
+    if (recurring !== undefined && typeof recurring !== 'boolean') {
+      throw new ValidationError('recurring must be a boolean');
+    }
     if (!assetId || !title) {
       return res.status(400).json({ message: 'assetId and title are required' });
     }
@@ -101,7 +105,7 @@ exports.createMaintenanceRecord = async (req, res, next) => {
       priority: priority || 'Medium',
       assignee: assignee || '',
       team: team || '',
-      recurring: Boolean(recurring),
+      recurring: recurring ?? false,
       startDate: startDate || new Date(),
       dueDate: dueDate || undefined,
       status: status || 'Open',

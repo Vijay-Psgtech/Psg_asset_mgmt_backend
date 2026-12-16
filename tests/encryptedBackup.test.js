@@ -11,6 +11,7 @@ const {
   decryptBackupTo,
   encryptedBackupStream,
   localMongoDatabase,
+  mongoDatabaseName,
   localMongoUriForDatabase,
   parseEncryptionKey,
   readBackupHeader,
@@ -86,11 +87,12 @@ test('backup retention removes only expired managed archive files', async () => 
   }
 });
 
-test('backup configuration requires a strong key and a localhost database URI', () => {
+test('backup sources allow remote MongoDB URIs while restore targets stay local', () => {
   const key = crypto.randomBytes(32).toString('base64');
   assert.equal(parseEncryptionKey(key).length, 32);
   assert.throws(() => parseEncryptionKey('short'), /32-byte key/);
   assert.equal(localMongoDatabase('mongodb://127.0.0.1:27017/asset-manager'), 'asset-manager');
+  assert.equal(mongoDatabaseName('mongodb+srv://cluster.example.test/asset-manager?retryWrites=true'), 'asset-manager');
   assert.throws(() => localMongoDatabase('mongodb://db.example.com:27017/asset-manager'), /localhost/);
   assert.match(
     localMongoUriForDatabase('mongodb://127.0.0.1:27017/asset-manager', 'asset_restore_test'),

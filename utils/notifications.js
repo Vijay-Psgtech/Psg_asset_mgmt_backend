@@ -2,6 +2,7 @@ const nodemailer = require('nodemailer');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
 const Assignment = require('../models/Assignment');
+const { enqueueEmail } = require('../services/emailOutbox.service');
 
 let transporter;
 
@@ -74,10 +75,24 @@ async function sendPasswordResetEmail(message) {
   return sendEmail(message);
 }
 
-async function notifyUser({ user, type, title, message, entityType, entityId }) {
+async function notifyUser({ user, type, title, message, entityType, entityId, dedupeKey }) {
   if (!user?._id) return null;
-  const notification = await Notification.create({ recipient: user._id, type, title, message, entityType, entityId });
-  await sendEmail({ to: user.email, subject: title, text: message });
+  let notification;
+  try {
+    notification = await Notification.create({
+      recipient: user._id,
+      type,
+      title,
+      message,
+      entityType,
+      entityId,
+      dedupeKey,
+    });
+  } catch (error) {
+    if (dedupeKey && error.code === 11000) return null;
+    throw error;
+  }
+  if (user.email) await enqueueEmail({ to: user.email, subject: title, text: message });
   return notification;
 }
 

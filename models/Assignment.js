@@ -9,6 +9,19 @@ const mongoose = require('mongoose');
  *   Employee/User collection you want to ref instead, swap `assignedTo` for a ref + populate.
  */
 
+const personSnapshotSchema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  email: { type: String, trim: true, lowercase: true },
+  department: { type: String, trim: true },
+}, { _id: false });
+
+const transferSchema = new mongoose.Schema({
+  from: { type: personSnapshotSchema, required: true },
+  to: { type: personSnapshotSchema, required: true },
+  transferredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  transferredAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 const assignmentSchema = new mongoose.Schema(
   {
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
@@ -23,6 +36,7 @@ const assignmentSchema = new mongoose.Schema(
       email: { type: String, trim: true, lowercase: true },
       department: { type: String, trim: true },
     },
+    transferHistory: { type: [transferSchema], default: [] },
     checkedOutBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -43,6 +57,13 @@ const assignmentSchema = new mongoose.Schema(
       default: 'assigned',
       index: true,
     },
+    acceptanceStatus: {
+      type: String,
+      enum: ['not_required', 'pending', 'accepted'],
+      default: 'not_required',
+      index: true,
+    },
+    acceptedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

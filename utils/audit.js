@@ -1,6 +1,19 @@
 const AuditLog = require('../models/AuditLog');
 const logger = require('./logger');
 
+function sanitizeAuditChanges(value) {
+  if (Array.isArray(value)) return value.map(sanitizeAuditChanges);
+  if (!value || typeof value !== 'object' || value instanceof Date || Buffer.isBuffer(value) || typeof value.toHexString === 'function') {
+    return value;
+  }
+  const source = typeof value.toObject === 'function' ? value.toObject() : value;
+  return Object.fromEntries(
+    Object.entries(source)
+      .filter(([key]) => !/password/i.test(key))
+      .map(([key, child]) => [key, sanitizeAuditChanges(child)])
+  );
+}
+
 /**
  * Records an audit trail entry. Never throws - a logging failure should
  * not break the primary request, but we do surface it to the console.
@@ -14,7 +27,7 @@ async function recordAudit({ req, action, entityType, entityId, entityLabel, cha
       entityType,
       entityId,
       entityLabel,
-      changes,
+      changes: sanitizeAuditChanges(changes),
       performedBy: req.user
         ? { id: req.user._id, name: req.user.name, email: req.user.email }
         : undefined,

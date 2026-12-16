@@ -1,0 +1,4 @@
+FICTIONAL ASSET DEMONSTRATION DOCUMENT
+Asset: Demo Laptop 01
+Asset tag: DEMO-PSGCAS-01
+This sample document contains no real institutional or personal information.
