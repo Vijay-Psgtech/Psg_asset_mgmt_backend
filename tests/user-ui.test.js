@@ -23,6 +23,15 @@ test('institution module and table columns are surfaced in the app UI', () => {
   assert.match(usersText, /Institution/, 'Users table should include Institution column');
 });
 
+test('new installed modules remain visible to existing role records with legacy menu access arrays', () => {
+  const layoutText = fs.readFileSync(path.join(__dirname, '../../client/src/layouts/AppLayout.jsx'), 'utf8');
+  const accessText = fs.readFileSync(path.join(__dirname, '../controllers/userAdminController.js'), 'utf8');
+
+  assert.match(layoutText, /admin:\s*\['vendors', 'endpoint-inventory', 'approvals', 'tickets', 'tasks', 'problems'/);
+  assert.match(layoutText, /asset_user:\s*\['approvals', 'tickets', 'tasks', 'changes', 'knowledge-base'\]/);
+  assert.match(accessText, /'vendors', 'endpoint-inventory', 'approvals', 'tickets', 'tasks', 'problems'/);
+});
+
 test('workspace pages do not load without an active institution assignment', () => {
   const layoutText = fs.readFileSync(path.join(__dirname, '../../client/src/layouts/AppLayout.jsx'), 'utf8');
 
@@ -42,23 +51,4 @@ test('superadmins can select an institution when creating a user', () => {
   assert.match(superDashboardText, /!editing && <label className="label">Institution<select/, 'The dashboard create-user form should provide an institution selector');
   assert.match(superDashboardText, /institutionId:\s*''/, 'The create form should track its institution selection');
   assert.match(superDashboardText, /else await api\.post\('\/users', payload\)/, 'The selected institution should be sent when creating a user');
-});
-
-test('superadmins can select an institution for stock items', () => {
-  const stockModalText = fs.readFileSync(path.join(__dirname, '../../client/src/components/StockItemModal.jsx'), 'utf8');
-
-  assert.match(stockModalText, /user\?\.role === 'superadmin'/, 'The stock modal should detect superadmin users');
-  assert.match(stockModalText, /payload\.institutionId = institutionId/, 'The selected institution should be sent when saving stock items');
-  assert.match(stockModalText, /Select an institution/, 'The institution should be required for superadmin stock items');
-});
-
-test('superadmins can select an institution when creating components or kits', () => {
-  const resourcePageText = fs.readFileSync(path.join(__dirname, '../../client/src/pages/ResourcePage.jsx'), 'utf8');
-  const componentControllerText = fs.readFileSync(path.join(__dirname, '../controllers/componentController.js'), 'utf8');
-  const kitControllerText = fs.readFileSync(path.join(__dirname, '../controllers/kitController.js'), 'utf8');
-
-  assert.match(resourcePageText, /!editingId && user\?\.role === 'superadmin'/, 'The resource form should show the selector to superadmins when creating');
-  assert.match(resourcePageText, /payload\.institutionId = institutionId/, 'The selected institution should be sent when creating');
-  assert.match(componentControllerText, /req\.body\.institutionId \|\| tenantScope\.institution/, 'Component creation should use the selected institution');
-  assert.match(kitControllerText, /req\.body\.institutionId \|\| tenantScope\.institution/, 'Kit creation should use the selected institution');
 });

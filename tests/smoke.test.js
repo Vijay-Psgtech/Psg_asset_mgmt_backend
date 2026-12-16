@@ -249,7 +249,7 @@ test('readiness endpoint reports database disconnection', async () => {
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, {
     status: 'not_ready',
-    checks: { database: 'disconnected' },
+    checks: { database: 'disconnected', redis: 'not_configured' },
   });
 });
 
@@ -292,11 +292,10 @@ test('user records retain assigned menu access permissions', async () => {
   assert.ok(User.schema.path('menuAccess'));
 });
 
-test('superadmin login starts in the all-institutions view without changing account assignment', async () => {
+test('login cookie is scoped to the app root so protected API calls keep working', async () => {
   const User = require('../models/User');
   const AuditLog = require('../models/AuditLog');
   const authController = require('../controllers/authController');
-  const { verifyAccessToken } = require('../utils/tokens');
 
   process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'test-access-secret';
   process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test-refresh-secret';
@@ -305,19 +304,16 @@ test('superadmin login starts in the all-institutions view without changing acco
   const originalCreate = AuditLog.create;
   const email = 'cookie.scope@example.com';
   const password = 'Pass12345';
-  let saveCalls = 0;
 
   const user = {
     _id: 'user-1',
     email,
     active: true,
     role: 'superadmin',
-    institution: '64f8ff7f2e7f6d0012345678',
-    institutions: ['64f8ff7f2e7f6d0012345678'],
     refreshTokenVersion: 1,
     comparePassword: async () => true,
-    toSafeJSON() { return { id: 'user-1', email, role: 'superadmin', institution: this.institution }; },
-    save: async () => { saveCalls += 1; },
+    toSafeJSON: () => ({ id: 'user-1', email, role: 'superadmin' }),
+    save: async () => {},
   };
 
   user.select = async () => user;
@@ -347,153 +343,6 @@ test('superadmin login starts in the all-institutions view without changing acco
   assert.equal(cookies[0].options.sameSite, 'lax');
   assert.ok(res.payload.accessToken);
   assert.equal(res.payload.user.email, email);
-  assert.equal(res.payload.user.institution, null);
-  assert.equal(verifyAccessToken(res.payload.accessToken).institution, null);
-  assert.equal(saveCalls, 0);
-  assert.equal(user.institutions[0], '64f8ff7f2e7f6d0012345678');
-});
-
-test('superadmin can switch between an institution and all institutions without persisting the view', async () => {
-  const Institution = require('../models/Institution');
-  const authController = require('../controllers/authController');
-  const { verifyAccessToken } = require('../utils/tokens');
-  const mongoose = require('mongoose');
-  const originalFindById = Institution.findById;
-  const originalAccessSecret = process.env.JWT_ACCESS_SECRET;
-  const originalRefreshSecret = process.env.JWT_REFRESH_SECRET;
-  const institutionId = '64f8ff7f2e7f6d0012345678';
-  const institution = { _id: new mongoose.Types.ObjectId(institutionId), name: 'Selected institution' };
-  let saveCalls = 0;
-  const user = {
-    _id: { toString: () => 'superadmin-id' },
-    role: 'superadmin',
-    institution: null,
-    institutions: [],
-    refreshTokenVersion: 0,
-    save: async () => { saveCalls += 1; },
-    toSafeJSON() { return { institution: this.institution }; },
-  };
-  process.env.JWT_ACCESS_SECRET = 'test-access-secret';
-  process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
-  Institution.findById = () => ({ lean: async () => institution });
-
-  const callSwitch = async (selectedId) => {
-    const response = {
-      cookie() {},
-      json(body) { this.body = body; },
-    };
-    await authController.switchInstitution(
-      { body: { institutionId: selectedId }, user },
-      response,
-      (error) => { throw error; }
-    );
-    return response.body;
-  };
-
-  try {
-    const selected = await callSwitch(institutionId);
-    assert.equal(verifyAccessToken(selected.accessToken).institution, institutionId);
-    assert.equal(selected.user.institution.toString(), institutionId);
-
-    const allInstitutions = await callSwitch(null);
-    assert.equal(verifyAccessToken(allInstitutions.accessToken).institution, null);
-    assert.equal(allInstitutions.user.institution, null);
-    assert.equal(saveCalls, 0);
-  } finally {
-    Institution.findById = originalFindById;
-    if (originalAccessSecret === undefined) delete process.env.JWT_ACCESS_SECRET;
-    else process.env.JWT_ACCESS_SECRET = originalAccessSecret;
-    if (originalRefreshSecret === undefined) delete process.env.JWT_REFRESH_SECRET;
-    else process.env.JWT_REFRESH_SECRET = originalRefreshSecret;
-  }
-});
-
-test('superadmin all-institutions access token overrides the account institution', async () => {
-  const User = require('../models/User');
-  const jwt = require('jsonwebtoken');
-  const { requireAuth } = require('../middleware/auth');
-  const originalFindById = User.findById;
-  const originalAccessSecret = process.env.JWT_ACCESS_SECRET;
-  const institutionId = '64f8ff7f2e7f6d0012345678';
-  process.env.JWT_ACCESS_SECRET = 'test-access-secret';
-
-  const user = {
-    role: 'superadmin',
-    active: true,
-    institution: { _id: institutionId },
-    institutions: [],
-  };
-  User.findById = () => ({ populate: async () => user });
-
-  try {
-    const token = jwt.sign({ sub: 'superadmin-id', institution: null }, process.env.JWT_ACCESS_SECRET);
-    const req = { headers: { authorization: `Bearer ${token}` } };
-    let middlewareError;
-    await requireAuth(req, {}, (error) => { middlewareError = error; });
-
-    assert.equal(middlewareError, undefined);
-    assert.equal(req.user.institution, null);
-    assert.equal(req.institution, null);
-  } finally {
-    User.findById = originalFindById;
-    if (originalAccessSecret === undefined) delete process.env.JWT_ACCESS_SECRET;
-    else process.env.JWT_ACCESS_SECRET = originalAccessSecret;
-  }
-});
-
-test('superadmin refresh keeps the all-institutions view without clearing account assignment', async () => {
-  const User = require('../models/User');
-  const authController = require('../controllers/authController');
-  const { signRefreshToken, verifyAccessToken } = require('../utils/tokens');
-  const originalFindById = User.findById;
-  const originalAccessSecret = process.env.JWT_ACCESS_SECRET;
-  const originalRefreshSecret = process.env.JWT_REFRESH_SECRET;
-  process.env.JWT_ACCESS_SECRET = 'test-access-secret';
-  process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
-
-  let saveCalls = 0;
-  const user = {
-    _id: 'superadmin-id',
-    role: 'superadmin',
-    active: true,
-    deletedAt: null,
-    refreshTokenVersion: 4,
-    institution: { _id: '64f8ff7f2e7f6d0012345678' },
-    institutions: [],
-    populate: async function populate() { return this; },
-    save: async () => { saveCalls += 1; },
-    toSafeJSON() { return { institution: this.institution }; },
-  };
-  User.findById = () => user;
-  const refreshToken = signRefreshToken({
-    _id: user._id,
-    refreshTokenVersion: user.refreshTokenVersion,
-    institution: null,
-    institutions: [],
-  });
-  const response = {
-    cookie() {},
-    json(body) { this.body = body; },
-  };
-
-  try {
-    await authController.refresh(
-      { cookies: { refresh_token: refreshToken } },
-      response,
-      (error) => { throw error; }
-    );
-
-    assert.equal(verifyAccessToken(response.body.accessToken).institution, null);
-    assert.equal(response.body.user.institution, null);
-    assert.equal(user.institution, null);
-    assert.equal(saveCalls, 0);
-  } finally {
-    User.findById = originalFindById;
-    if (originalAccessSecret === undefined) delete process.env.JWT_ACCESS_SECRET;
-    else process.env.JWT_ACCESS_SECRET = originalAccessSecret;
-    if (originalRefreshSecret === undefined) delete process.env.JWT_REFRESH_SECRET;
-    else process.env.JWT_REFRESH_SECRET = originalRefreshSecret;
-  }
 });
 
 test('invalid refresh tokens clear the stale refresh cookie', async () => {
@@ -782,35 +631,6 @@ test('tenant scopes fail closed when a non-superadmin has no active institution'
   assert.equal(ensureInstitutionAccess({ user: { role: 'admin' } }, { institution: null }), false);
 });
 
-test('superadmin data scopes use the selected institution unless another filter is requested', () => {
-  const { scopeInstitution } = require('../utils/institutionScope');
-  const institutionId = '64f8ff7f2e7f6d0012345678';
-  const user = { role: 'superadmin', institution: institutionId };
-
-  assert.deepEqual(
-    scopeInstitution({ user }, { status: 'available' }),
-    { status: 'available', institution: institutionId }
-  );
-  assert.deepEqual(
-    scopeInstitution({ user, query: { institutionId: '64f8ff7f2e7f6d0012345680' } }, {}),
-    { institution: '64f8ff7f2e7f6d0012345680' }
-  );
-  assert.deepEqual(
-    scopeInstitution({ user: { role: 'superadmin' } }, {}),
-    {}
-  );
-});
-
-test('asset creation accepts an institution selection and rejects malformed IDs', () => {
-  const { createAssetSchema, updateAssetSchema } = require('../utils/schemas');
-  const institutionId = '64f8ff7f2e7f6d0012345678';
-  const payload = { name: 'Laptop', category: 'Laptop', institutionId };
-
-  assert.equal(createAssetSchema.parse(payload).institutionId, institutionId);
-  assert.throws(() => createAssetSchema.parse({ ...payload, institutionId: 'invalid' }));
-  assert.equal(updateAssetSchema.parse({ institutionId }).institutionId, undefined);
-});
-
 test('login cannot add an institution that is not already a user membership', async () => {
   const authController = require('../controllers/authController');
   const ownInstitutionId = '64f8ff7f2e7f6d0012345678';
@@ -967,13 +787,83 @@ test('report queries include the active tenant scope', async () => {
 
   try {
     await reportController._getRows('assets', {
-      user: { role: 'admin', institution: '64f8ff7f2e7f6d0012345678' },
+      user: {
+        role: 'admin',
+        institution: { _id: '64f8ff7f2e7f6d0012345678', disabledModules: [] },
+      },
     });
   } finally {
     Asset.find = originalFind;
   }
 
-  assert.deepEqual(seenFilter, { institution: '64f8ff7f2e7f6d0012345678' });
+  assert.deepEqual(seenFilter, {
+    institution: '64f8ff7f2e7f6d0012345678',
+    status: { $ne: 'deleted' },
+  });
+});
+
+test('workflow reports preserve tenant scope and the requested workflow type', async () => {
+  const ServiceWorkflowRecord = require('../models/ServiceWorkflowRecord');
+  const reportController = require('../controllers/reportController');
+  const originalFind = ServiceWorkflowRecord.find;
+  let seenFilter;
+  ServiceWorkflowRecord.find = (filter) => {
+    seenFilter = filter;
+    return {
+      select: () => ({
+        populate: () => ({
+          populate: () => ({
+            limit: () => ({ lean: async () => [] }),
+          }),
+        }),
+      }),
+    };
+  };
+  try {
+    await reportController._getRows('tasks', {
+      user: {
+        role: 'admin',
+        institution: { _id: '64f8ff7f2e7f6d0012345678', disabledModules: [] },
+      },
+    });
+  } finally {
+    ServiceWorkflowRecord.find = originalFind;
+  }
+  assert.deepEqual(seenFilter, { institution: '64f8ff7f2e7f6d0012345678', workflowType: 'tasks' });
+});
+
+test('warranty reminders return only the active institution inventory', async () => {
+  const Asset = require('../models/Asset');
+  const assetController = require('../controllers/assetController');
+  const originalFind = Asset.find;
+  let seenFilter;
+  let responseBody;
+  Asset.find = (filter) => {
+    seenFilter = filter;
+    return {
+      select: () => ({
+        sort: () => ({
+          limit: () => ({ lean: async () => [] }),
+        }),
+      }),
+    };
+  };
+  try {
+    await assetController.warrantyReminders(
+      {
+        query: { days: 30 },
+        user: { role: 'admin', institution: { _id: '64f8ff7f2e7f6d0012345678' } },
+      },
+      { json: (body) => { responseBody = body; } },
+      (error) => { throw error; },
+    );
+  } finally {
+    Asset.find = originalFind;
+  }
+  assert.equal(seenFilter.institution, '64f8ff7f2e7f6d0012345678');
+  assert.ok(seenFilter.warrantyExpiry.$gte instanceof Date);
+  assert.ok(seenFilter.warrantyExpiry.$lte instanceof Date);
+  assert.equal(responseBody.days, 30);
 });
 
 test('document file resolver rejects paths outside the upload directory', async () => {
@@ -987,14 +877,14 @@ test('document file resolver rejects paths outside the upload directory', async 
   );
 });
 
-test('asset CSV import assigns trusted tenant metadata and generates asset tags and QR codes', async () => {
+test('asset import ignores attacker-controlled storage and tenant fields', async () => {
   const Asset = require('../models/Asset');
+  const Institution = require('../models/Institution');
   const importController = require('../controllers/importController');
-  const QRCode = require('qrcode');
   const originalSave = Asset.prototype.save;
   const originalFind = Asset.find;
   const originalAggregate = Asset.aggregate;
-  const originalToDataURL = QRCode.toDataURL;
+  const originalFindInstitutionById = Institution.findById;
   const institutionId = '64f8ff7f2e7f6d0012345678';
   let responseBody;
 
@@ -1004,17 +894,26 @@ test('asset CSV import assigns trusted tenant metadata and generates asset tags 
     lean: async () => [],
   });
   Asset.aggregate = async () => [{ numericSuffix: 0 }];
-  QRCode.toDataURL = async () => 'generated-qr-code';
+  Institution.findById = () => ({
+    select() { return this; },
+    lean: async () => ({ configuration: { assetTag: { prefix: 'AST-', digits: 6, nextNumber: 1 } } }),
+  });
 
   try {
-    await importController.importCsv(
+    await importController.importAssets(
       {
-        params: { type: 'assets' },
         user: { _id: '64f8ff7f2e7f6d0012345679', role: 'admin', institution: institutionId },
-        body: { institutionId: '64f8ff7f2e7f6d0098765432' },
-        file: {
-          originalname: 'assets.csv',
-          buffer: Buffer.from('name,category\nImported test asset,Laptop'),
+        body: {
+          institutionId: '64f8ff7f2e7f6d0098765432',
+          assets: [{
+            assetTag: 'AST-TEST-001',
+            name: 'Imported test asset',
+            category: 'Laptop',
+            institution: '64f8ff7f2e7f6d0098765432',
+            documents: [{ filePath: 'C:\\private\\secret.txt' }],
+            createdBy: '64f8ff7f2e7f6d0098765432',
+            qrCode: 'attacker-controlled',
+          }],
         },
       },
       {
@@ -1027,15 +926,14 @@ test('asset CSV import assigns trusted tenant metadata and generates asset tags 
     Asset.prototype.save = originalSave;
     Asset.find = originalFind;
     Asset.aggregate = originalAggregate;
-    QRCode.toDataURL = originalToDataURL;
+    Institution.findById = originalFindInstitutionById;
   }
 
-  const [asset] = responseBody.records;
-  assert.equal(asset.assetTag, 'AST-000001');
+  const [asset] = responseBody.assets;
   assert.equal(asset.institution.toString(), institutionId);
   assert.equal(asset.createdBy.toString(), '64f8ff7f2e7f6d0012345679');
   assert.deepEqual(asset.documents, []);
-  assert.equal(asset.qrCode, 'generated-qr-code');
+  assert.notEqual(asset.qrCode, 'attacker-controlled');
 });
 
 test('derived-status pagination fetches only the requested page', async () => {

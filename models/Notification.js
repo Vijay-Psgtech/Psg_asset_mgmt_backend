@@ -8,6 +8,7 @@ const notificationSchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true },
     entityType: { type: String, trim: true },
     entityId: { type: mongoose.Schema.Types.ObjectId },
+    dedupeKey: { type: String, unique: true, sparse: true, select: false },
     readAt: { type: Date, default: null },
   },
   { timestamps: true }

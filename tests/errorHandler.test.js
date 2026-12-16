@@ -46,3 +46,32 @@ test('internal errors are correlated and diagnosed in server logs without exposi
   });
   assert.equal(logEntry.stack, undefined);
 });
+
+test('maps Mongoose validation and duplicate-key failures to client errors', () => {
+  const response = {
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+    },
+  };
+
+  errorHandler(
+    Object.assign(new Error('Invalid field'), { name: 'ValidationError' }),
+    { method: 'POST', path: '/api/assets' },
+    response,
+    () => {}
+  );
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.body.error, 'ValidationError');
+
+  errorHandler(
+    Object.assign(new Error('Duplicate key'), { code: 11000 }),
+    { method: 'POST', path: '/api/users' },
+    response,
+    () => {}
+  );
+  assert.equal(response.statusCode, 409);
+});

@@ -5,19 +5,19 @@ const Accessory = require('../models/Accessory');
 const Consumable = require('../models/Consumable');
 const AssetRequest = require('../models/AssetRequest');
 const Eula = require('../models/Eula');
+const Institution = require('../models/Institution');
+const { recordAudit } = require('../utils/audit');
+const { ConflictError, ForbiddenError, NotFoundError } = require('../utils/errors');
 const { findUserByPerson, notifySafely, notifyUser } = require('../utils/notifications');
 const { scopeInstitution } = require('../utils/institutionScope');
-
-function escapeRegex(value = '') {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const allocationService = require('../services/allocation.service');
+const asyncHandler = require('../utils/asyncHandler');
 
 // GET /api/assignments/my-dashboard
 exports.getMyDashboard = async (req, res, next) => {
   try {
-    const name = escapeRegex(req.user.name);
-    const email = escapeRegex(req.user.email);
-    const personMatch = { $or: [{ 'assignedTo.email': new RegExp(`^${email}$`, 'i') }, { 'assignedTo.name': new RegExp(`^${name}$`, 'i') }] };
+    const email = String(req.user.email || '').trim().toLowerCase();
+    const personMatch = { 'assignedTo.email': email };
     const tenantScope = scopeInstitution(req, {});
 
     const [assignments, licenses, accessories, consumables, allRequestable, requested, eulas] = await Promise.all([
@@ -27,13 +27,12 @@ exports.getMyDashboard = async (req, res, next) => {
       Consumable.find({ ...tenantScope, 'issues.assignedTo': { $exists: true } }).select('name category manufacturer modelNumber issues').lean(),
       Asset.find({ ...tenantScope, status: 'available' }).select('name assetTag category brand model serialNumber location status').sort({ createdAt: -1 }).limit(50).lean(),
       AssetRequest.find({ ...tenantScope, requester: req.user._id }).populate('asset', 'name assetTag category model location status').sort({ createdAt: -1 }).lean(),
-      Eula.find({ ...tenantScope, $or: [{ 'assignedTo.email': req.user.email }, { 'assignedTo.name': req.user.name }] }).populate('asset', 'name assetTag').populate('license', 'name vendor').sort({ createdAt: -1 }).lean(),
+      Eula.find({ ...tenantScope, 'assignedTo.email': email }).populate('asset', 'name assetTag').populate('license', 'name vendor').sort({ createdAt: -1 }).lean(),
     ]);
 
     const matchesPerson = (entry) => {
-      const assigned = entry.assignedTo || {};
-      return (assigned.email && assigned.email.toLowerCase() === req.user.email.toLowerCase())
-        || (assigned.name && assigned.name.toLowerCase() === req.user.name.toLowerCase());
+      const assignedEmail = entry.assignedTo?.email;
+      return Boolean(assignedEmail) && assignedEmail.trim().toLowerCase() === email;
     };
     const myLicenses = licenses.flatMap((license) => license.seatAssignments.filter(matchesPerson).map((seat) => ({ ...license, seatAssignments: undefined, assignedDate: seat.assignedDate, notes: seat.notes })));
     const myAccessories = accessories.flatMap((accessory) => accessory.checkouts.filter((checkout) => !checkout.checkinDate && matchesPerson(checkout)).map((checkout) => ({ ...accessory, checkouts: undefined, quantity: checkout.quantity, checkoutDate: checkout.checkoutDate, notes: checkout.notes })));
@@ -117,6 +116,47 @@ exports.getAssignments = async (req, res, next) => {
   }
 };
 
+exports.getUnacceptedAssignments = asyncHandler(async (req, res) => {
+  const filter = { ...scopeInstitution(req, {}), acceptanceStatus: 'pending', status: { $ne: 'returned' } };
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  const [data, total] = await Promise.all([
+    Assignment.find(filter)
+      .populate('asset', 'name assetTag category status')
+      .populate('checkedOutBy', 'name email')
+      .sort({ checkoutDate: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Assignment.countDocuments(filter),
+  ]);
+  res.json({ data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+});
+
+exports.acceptAssignment = asyncHandler(async (req, res) => {
+  const assignment = await Assignment.findOne({
+    _id: req.params.id,
+    ...scopeInstitution(req, {}),
+  });
+  if (!assignment) throw new NotFoundError('Assignment not found');
+  if (!assignment.assignedTo.email || assignment.assignedTo.email.toLowerCase() !== req.user.email.toLowerCase()) {
+    throw new ForbiddenError('Only the assigned user can accept this asset');
+  }
+  if (assignment.status === 'returned') throw new ConflictError('This assignment has already been checked in');
+  if (assignment.acceptanceStatus !== 'pending') throw new ConflictError('This assignment is not awaiting acceptance');
+  assignment.acceptanceStatus = 'accepted';
+  assignment.acceptedAt = new Date();
+  await assignment.save();
+  await recordAudit({
+    req,
+    action: 'accept',
+    entityType: 'Assignment',
+    entityId: assignment._id,
+    entityLabel: assignment.assetTag || assignment._id.toString(),
+  });
+  res.json({ assignment });
+});
+
 // GET /api/assignments/:id
 exports.getAssignment = async (req, res, next) => {
   try {
@@ -142,29 +182,18 @@ exports.checkoutAsset = async (req, res, next) => {
       return res.status(400).json({ message: 'assetId and assignedTo.name are required' });
     }
 
-    const asset = await Asset.findOne({ _id: assetId, ...scopeInstitution(req, {}) });
-    if (!asset) return res.status(404).json({ message: 'Asset not found' });
-
-    if (asset.status && asset.status !== 'available') {
-      return res.status(409).json({ message: `Asset is currently "${asset.status}" and cannot be checked out` });
-    }
-
-    const assignment = await Assignment.create({
-      institution: asset.institution,
-      asset: assetId,
+    const institutionId = scopeInstitution(req, {}).institution;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const assignment = await allocationService.allocateAsset({
+      assetId,
+      institution: institutionId,
       assignedTo,
       checkedOutBy: req.user?._id,
-      dueDate: dueDate || undefined,
+      dueDate,
       conditionOut,
       notes,
-      status: 'assigned',
+      acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
     });
-
-    // Reflect the checkout on the asset itself.
-    asset.status = 'assigned';
-    asset.currentAssignment = assignment._id;
-    await asset.save();
-
     const populated = await assignment.populate('asset', 'name assetTag category status');
     const assignedUser = await findUserByPerson(assignedTo);
     await notifySafely(() => notifyUser({
@@ -181,30 +210,49 @@ exports.checkoutAsset = async (req, res, next) => {
   }
 };
 
+exports.bulkCheckoutAssets = async (req, res, next) => {
+  try {
+    const { assetIds, assignedTo, dueDate, conditionOut, notes } = req.body;
+    const institutionId = scopeInstitution(req, {}).institution;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const assignments = await allocationService.allocateAssets({
+      assetIds,
+      institution: institutionId,
+      assignedTo,
+      checkedOutBy: req.user?._id,
+      dueDate,
+      conditionOut,
+      notes,
+      acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
+    });
+    const populated = await Promise.all(assignments.map((assignment) => assignment.populate('asset', 'name assetTag category status')));
+    const assignedUser = await findUserByPerson(assignedTo);
+    await notifySafely(() => Promise.all(populated.map((assignment) => notifyUser({
+      user: assignedUser,
+      type: 'assignment',
+      title: 'Assets assigned to you',
+      message: `${assignment.asset?.assetTag || 'An asset'} (${assignment.asset?.name || 'asset'}) was assigned to you${dueDate ? ` and is due back on ${new Date(dueDate).toLocaleDateString()}.` : '.'}`,
+      entityType: 'Assignment',
+      entityId: assignment._id,
+    }))));
+    res.status(201).json({ assignments: populated });
+  } catch (err) {
+    next(err);
+  }
+};
+
 // PATCH /api/assignments/:id/checkin
 // body: { conditionIn, notes }
 exports.checkinAsset = async (req, res, next) => {
   try {
     const { conditionIn, notes } = req.body;
-
-    const assignment = await Assignment.findOne({ _id: req.params.id, ...scopeInstitution(req, {}) }).populate('asset');
-    if (!assignment) return res.status(404).json({ message: 'Assignment not found' });
-    if (assignment.status === 'returned') {
-      return res.status(409).json({ message: 'This assignment has already been checked in' });
-    }
-
-    assignment.status = 'returned';
-    assignment.checkinDate = new Date();
-    assignment.checkedInBy = req.user?._id;
-    if (conditionIn) assignment.conditionIn = conditionIn;
-    if (notes) assignment.notes = notes;
-    await assignment.save();
-
-    if (assignment.asset) {
-      assignment.asset.status = 'available';
-      assignment.asset.currentAssignment = null;
-      await assignment.asset.save();
-    }
+    const assignment = await allocationService.returnAsset({
+      assignmentId: req.params.id,
+      institution: scopeInstitution(req, {}).institution,
+      checkedInBy: req.user?._id,
+      conditionIn,
+      notes,
+    });
 
     const assignedUser = await findUserByPerson(assignment.assignedTo);
     await notifySafely(() => notifyUser({
@@ -215,6 +263,23 @@ exports.checkinAsset = async (req, res, next) => {
       entityType: 'Assignment',
       entityId: assignment._id,
     }));
+    res.json(assignment);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.transferAsset = async (req, res, next) => {
+  try {
+    const institutionId = scopeInstitution(req, {}).institution;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const assignment = await allocationService.transferAssignment({
+      assignmentId: req.params.id,
+      institution: institutionId,
+      transferredBy: req.user?._id,
+      assignedTo: req.body.assignedTo,
+      acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
+    });
     res.json(assignment);
   } catch (err) {
     next(err);

@@ -1,7 +1,6 @@
 const Consumable = require('../models/Consumable');
-const Institution = require('../models/Institution');
 const { scopeInstitution } = require('../utils/institutionScope');
-const { ForbiddenError, ValidationError } = require('../utils/errors');
+const { ForbiddenError } = require('../utils/errors');
 const { paginateDerivedStatus } = require('../utils/paginateDerivedStatus');
 
 // GET /api/consumables?status=Low Stock&search=toner&page=1&limit=20
@@ -89,12 +88,9 @@ exports.createConsumable = async (req, res, next) => {
     const { name, category, manufacturer, modelNumber, totalQty, minQty, purchaseDate, cost, notes } = req.body;
     if (!name) return res.status(400).json({ message: 'name is required' });
 
-    const tenantScope = scopeInstitution(req, {}, { useCurrentInstitution: true });
-    const institution = tenantScope.institution || req.body.institutionId || req.body.institution;
+    const tenantScope = scopeInstitution(req, {});
+    const institution = tenantScope.institution || req.body.institution;
     if (!institution) throw new ForbiddenError('Select an institution before creating consumables');
-    if (req.user.role === 'superadmin' && !(await Institution.exists({ _id: institution, status: 'active' }))) {
-      throw new ValidationError('The selected institution is not active or does not exist');
-    }
 
     const consumable = await Consumable.create({
       institution,
@@ -124,15 +120,9 @@ exports.updateConsumable = async (req, res, next) => {
     editable.forEach((field) => {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     });
-    if (req.user.role === 'superadmin' && req.body.institutionId) {
-      if (!(await Institution.exists({ _id: req.body.institutionId, status: 'active' }))) {
-        throw new ValidationError('The selected institution is not active or does not exist');
-      }
-      updates.institution = req.body.institutionId;
-    }
 
     const consumable = await Consumable.findOneAndUpdate(
-      { _id: req.params.id, ...scopeInstitution(req, {}, { includeQueryInstitution: false }) },
+      { _id: req.params.id, ...scopeInstitution(req, {}) },
       updates,
       { new: true, runValidators: true }
     );
@@ -159,7 +149,7 @@ exports.deleteConsumable = async (req, res, next) => {
 exports.issueConsumable = async (req, res, next) => {
   try {
     const { name, email, department, quantity, notes } = req.body;
-    const qty = Number(quantity) || 1;
+    const qty = quantity ?? 1;
 
     if (!name) return res.status(400).json({ message: 'assignedTo.name is required' });
 

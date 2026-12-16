@@ -18,22 +18,26 @@ function parseEncryptionKey(value) {
   return key;
 }
 
-function localMongoDatabase(uri) {
+function mongoDatabaseName(uri) {
   let parsed;
   try {
     parsed = new URL(uri);
   } catch {
-    throw new Error('A valid local MongoDB URI is required for this backup configuration');
+    throw new Error('A valid MongoDB URI is required for this backup configuration');
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    !['mongodb:', 'mongodb+srv:'].includes(parsed.protocol)
-    || !['localhost', '127.0.0.1', '::1'].includes(host)
-  ) {
-    throw new Error('Encrypted local backups only accept localhost MongoDB URIs');
-  }
+  if (!['mongodb:', 'mongodb+srv:'].includes(parsed.protocol)) throw new Error('A MongoDB URI is required');
   const database = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
-  if (!database) throw new Error('The local MongoDB URI must include a database name');
+  if (!database) throw new Error('The MongoDB URI must include a database name');
+  return database;
+}
+
+function localMongoDatabase(uri) {
+  const parsed = new URL(uri);
+  const database = mongoDatabaseName(uri);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!['localhost', '127.0.0.1', '::1'].includes(host)) {
+    throw new Error('Restore verification only accepts localhost MongoDB URIs');
+  }
   return database;
 }
 
@@ -130,6 +134,7 @@ function encryptedBackupStream(source, key, metadata) {
 module.exports = {
   decryptBackupTo,
   encryptedBackupStream,
+  mongoDatabaseName,
   localMongoDatabase,
   localMongoUriForDatabase,
   parseEncryptionKey,

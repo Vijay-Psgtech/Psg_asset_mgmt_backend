@@ -18,6 +18,7 @@ const AuditLog = require('../models/AuditLog');
 const Notification = require('../models/Notification');
 const Assignment = require('../models/Assignment');
 const Maintenance = require('../models/Maintenance');
+const Ticket = require('../models/Ticket');
 const { UPLOAD_ROOT } = require('../middleware/upload');
 
 const mongoUri = process.env.TEST_MONGO_URI;
@@ -39,6 +40,7 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
     Notification.init(),
     Assignment.init(),
     Maintenance.init(),
+    Ticket.init(),
   ]);
   let assetId;
   t.after(async () => {
@@ -174,6 +176,54 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
     assert.ok(activity.body.data.length <= 1);
   });
 
+  await t.test('institution-configured asset audit API lifecycle', async () => {
+    await Asset.updateOne(
+      { _id: assetId, institution: institutionA._id },
+      { $set: { nextAuditAt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+    );
+
+    const dueResponse = await request(app).get('/api/asset-audits/due')
+      .set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(dueResponse.status, 200, dueResponse.text);
+    assert.equal(dueResponse.body.intervalDays, 90);
+    assert.ok(dueResponse.body.items.some((asset) => asset._id === assetId));
+
+    const dueForOtherTenant = await request(app).get('/api/asset-audits/due')
+      .set('Authorization', `Bearer ${sessionB.token}`);
+    assert.equal(dueForOtherTenant.status, 200, dueForOtherTenant.text);
+    assert.equal(dueForOtherTenant.body.items.some((asset) => asset._id === assetId), false);
+
+    const createdAudit = await request(app).post('/api/asset-audits')
+      .set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ title: 'Integration asset audit', assetIds: [assetId] });
+    assert.equal(createdAudit.status, 201, createdAudit.text);
+
+    const scan = await request(app).post(`/api/asset-audits/${createdAudit.body._id}/scans`)
+      .set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ assetId, result: 'found' });
+    assert.equal(scan.status, 200, scan.text);
+    assert.equal(scan.body.scan.result, 'found');
+
+    const completed = await request(app).patch(`/api/asset-audits/${createdAudit.body._id}/complete`)
+      .set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(completed.status, 200, completed.text);
+    assert.equal(completed.body.status, 'completed');
+    assert.ok(completed.body.completedAt);
+
+    await Institution.findByIdAndUpdate(institutionA._id, {
+      $set: { 'configuration.auditIntervalDays': 1 },
+    });
+    await Asset.updateOne(
+      { _id: assetId, institution: institutionA._id },
+      { $set: { nextAuditAt: null, lastAuditedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) } },
+    );
+    const dynamicallyDue = await request(app).get('/api/asset-audits/due')
+      .set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(dynamicallyDue.status, 200, dynamicallyDue.text);
+    assert.equal(dynamicallyDue.body.intervalDays, 1);
+    assert.ok(dynamicallyDue.body.items.some((asset) => asset._id === assetId));
+  });
+
   await t.test('assignment checkout/check-in and maintenance lifecycle', async () => {
     const checkout = await request(app)
       .post('/api/assignments/checkout')
@@ -279,12 +329,28 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
   });
 
   await t.test('dashboard, notifications, refresh rotation, and logout', async () => {
+    const createdTicket = await request(app).post('/api/tickets')
+      .set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ title: 'Dashboard ticket', description: 'Track a test issue', category: 'hardware' });
+    assert.equal(createdTicket.status, 201, createdTicket.text);
+    const progressingTicket = await request(app).post('/api/tickets')
+      .set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ title: 'Progress ticket', description: 'Track another test issue', category: 'software' });
+    assert.equal(progressingTicket.status, 201, progressingTicket.text);
+    const movedTicket = await request(app).patch(`/api/tickets/${progressingTicket.body._id}`)
+      .set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ status: 'in_progress' });
+    assert.equal(movedTicket.status, 200, movedTicket.text);
+
     const summary = await request(app).get('/api/dashboard/summary')
       .set('Authorization', `Bearer ${sessionA.token}`);
     assert.equal(summary.status, 200, summary.text);
     assert.equal(summary.body.totalAssets, 1);
     assert.equal(summary.body.byStatus.available, 1, summary.text);
     assert.equal(summary.body.totals.people, 2);
+    assert.equal(summary.body.openTickets, 2);
+    assert.equal(summary.body.ticketsByStatus.open, 1);
+    assert.equal(summary.body.ticketsByStatus.in_progress, 1);
 
     const notification = await Notification.create({
       recipient: memberA._id,

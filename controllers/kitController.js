@@ -1,7 +1,6 @@
 const Kit = require('../models/Kit');
 const Component = require('../models/Component');
 const Asset = require('../models/Asset');
-const Institution = require('../models/Institution');
 const { scopeInstitution } = require('../utils/institutionScope');
 const { ForbiddenError, NotFoundError, ValidationError } = require('../utils/errors');
 
@@ -51,15 +50,13 @@ exports.list = async (req, res, next) => {
 
 exports.create = async (req, res, next) => {
   try {
-    const tenantScope = scopeInstitution(req, {}, { useCurrentInstitution: true });
-    const items = Array.isArray(req.body.items) ? req.body.items : [];
-    const institution = req.user.role === 'superadmin'
-      ? req.body.institutionId || tenantScope.institution
-      : tenantScope.institution || req.body.institution;
-    if (!institution) throw new ForbiddenError('Select an institution before creating kits');
-    if (!(await Institution.exists({ _id: institution, status: 'active' }))) {
-      throw new ValidationError('The selected institution is not active or does not exist');
+    if (req.body.active !== undefined && typeof req.body.active !== 'boolean') {
+      throw new ValidationError('active must be a boolean');
     }
+    const tenantScope = scopeInstitution(req, {});
+    const items = Array.isArray(req.body.items) ? req.body.items : [];
+    const institution = tenantScope.institution || req.body.institutionId || req.body.institution;
+    if (!institution) throw new ForbiddenError('Select an institution before creating kits');
     await validateKitReferences(items, { ...tenantScope, institution });
 
     const payload = {
@@ -67,7 +64,7 @@ exports.create = async (req, res, next) => {
       name: req.body.name,
       category: req.body.category || 'Other',
       description: req.body.description || '',
-      active: req.body.active !== undefined ? Boolean(req.body.active) : true,
+      active: req.body.active !== undefined ? req.body.active : true,
       items: items.map((item) => ({
         name: item.name,
         quantity: Number(item.quantity || 1),
@@ -82,6 +79,9 @@ exports.create = async (req, res, next) => {
 
 exports.update = async (req, res, next) => {
   try {
+    if (req.body.active !== undefined && typeof req.body.active !== 'boolean') {
+      throw new ValidationError('active must be a boolean');
+    }
     const tenantScope = scopeInstitution(req, {});
     const editable = ['name', 'category', 'description', 'active', 'items'];
     const updates = Object.fromEntries(editable.filter((field) => req.body[field] !== undefined).map((field) => [field, req.body[field]]));

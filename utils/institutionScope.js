@@ -1,16 +1,14 @@
 const { ForbiddenError } = require('./errors');
 
-const getInstitutionId = (req, options = {}) => {
+const getInstitutionId = (req) => {
   if (!req?.user) return null;
   const currentInstitution = req.user.institution;
   if (req.user.role === 'superadmin') {
     return req.query?.institutionId
       || req.body?.institutionId
-      || (options.useCurrentInstitution
-        ? currentInstitution?._id?.toString?.()
-          || currentInstitution?.toString?.()
-          || currentInstitution
-        : null)
+      || currentInstitution?._id?.toString?.()
+      || currentInstitution?.toString?.()
+      || currentInstitution
       || null;
   }
   return currentInstitution?._id?.toString?.() || currentInstitution?.toString?.() || currentInstitution || null;
@@ -20,9 +18,9 @@ const scopeInstitution = (req, query = {}, options = {}) => {
   const scopedQuery = { ...(query || {}) };
   if (!req?.user) throw new ForbiddenError('Authentication required');
 
-  const { includeQueryInstitution = true, useCurrentInstitution = true } = options;
+  const { includeQueryInstitution = true } = options;
   if (req.user.role === 'superadmin') {
-    const institutionId = includeQueryInstitution ? getInstitutionId(req, { useCurrentInstitution }) : null;
+    const institutionId = includeQueryInstitution ? getInstitutionId(req) : null;
     if (institutionId) {
       scopedQuery.institution = institutionId;
     }

@@ -2,40 +2,41 @@ const mongoose = require('mongoose');
 
 async function migrateAssetTagIndexes(collection) {
   let indexes = await collection.indexes();
-  const compoundIndexes = indexes.filter((index) => (
+  const tenantTagIndex = indexes.find((index) => (
     index.key?.institution === 1
     && index.key?.assetTag === 1
+    && index.unique
   ));
-  let changedIndex = compoundIndexes.length > 0;
-  for (const index of compoundIndexes) {
-    await collection.dropIndex(index.name);
+
+  if (!tenantTagIndex) {
+    await collection.createIndex(
+      { institution: 1, assetTag: 1 },
+      { name: 'institution_1_assetTag_1', unique: true }
+    );
     indexes = await collection.indexes();
   }
 
   const globalTagIndex = indexes.find((index) => (
     Object.keys(index.key || {}).length === 1
     && index.key.assetTag === 1
+    && index.unique
   ));
-  if (globalTagIndex?.unique === false) {
+  let removedGlobalUniqueIndex = false;
+  if (globalTagIndex) {
     await collection.dropIndex(globalTagIndex.name);
-    changedIndex = true;
+    removedGlobalUniqueIndex = true;
     indexes = indexes.filter((index) => index.name !== globalTagIndex.name);
   }
 
-  const uniqueTagIndex = indexes.find((index) => (
+  const tagLookupIndex = indexes.find((index) => (
     Object.keys(index.key || {}).length === 1
     && index.key.assetTag === 1
-    && index.unique
   ));
-  if (!uniqueTagIndex) {
-    await collection.createIndex(
-      { assetTag: 1 },
-      { name: 'assetTag_1', unique: true }
-    );
-    changedIndex = true;
+  if (!tagLookupIndex) {
+    await collection.createIndex({ assetTag: 1 }, { name: 'assetTag_1' });
   }
 
-  return { changedIndex };
+  return { removedGlobalUniqueIndex };
 }
 
 async function main() {
@@ -48,7 +49,7 @@ async function main() {
     event: 'asset_tag_indexes_migrated',
     database: mongoose.connection.name,
     ...result,
-    globalTagUniqueness: true,
+    tenantTagUniqueness: 'institution_and_assetTag',
   }));
 }
 
