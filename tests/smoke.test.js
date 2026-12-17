@@ -1025,7 +1025,7 @@ test('accessory checkout atomically reserves stock within the active institution
   assert.equal(filter.$expr.$gte[1], 2);
   assert.ok(filter.$expr.$gte[0].$subtract[1].$sum.$map);
   assert.equal(update.$push.checkouts.quantity, 2);
-  assert.equal(options.new, true);
+  assert.equal(options.returnDocument, 'after');
   assert.equal(res.statusCode, 201);
   assert.equal(res.body._id, 'accessory-1');
 });

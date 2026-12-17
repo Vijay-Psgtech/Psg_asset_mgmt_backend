@@ -124,7 +124,7 @@ exports.updateConsumable = async (req, res, next) => {
     const consumable = await Consumable.findOneAndUpdate(
       { _id: req.params.id, ...scopeInstitution(req, {}) },
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!consumable) return res.status(404).json({ message: 'Consumable not found' });
     res.json(consumable);

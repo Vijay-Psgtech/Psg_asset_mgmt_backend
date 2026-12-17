@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { STATUSES } = require('../models/Asset');
 const { TYPES: MAINT_TYPES, STATUSES: MAINT_STATUSES } = require('../models/MaintenanceRecord');
 const { MODULE_KEYS } = require('./moduleCatalog');
+const { PERMISSION_KEYS } = require('./permissionCatalog');
 
 const nullableOptionalId = z.union([
   z.string().trim().min(1),
@@ -27,10 +28,33 @@ const loginSchema = z.object({
 const createUserSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().max(254),
-  password: z.string().min(8).max(128),
+  password: z.string().min(8).max(128).optional(),
+  loginEnabled: z.boolean().optional(),
   role: z.enum(['asset_user', 'service_technician', 'employee', 'department_head', 'asset_manager', 'auditor', 'admin', 'superadmin']).optional(),
   institutionId: nullableOptionalId,
+}).superRefine((user, context) => {
+  if (user.loginEnabled !== false && !user.password) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'Password is required for login-enabled users' });
+  }
 });
+
+const userBulkActionSchema = z.object({
+  userIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).min(1).max(100),
+  action: z.enum(['edit', 'delete', 'checkin', 'password_reset', 'email_assigned']),
+  updates: z.object({
+    active: z.boolean().optional(),
+    location: z.string().max(120).optional(),
+    department: z.string().max(120).optional(),
+    manager: z.string().max(120).optional(),
+    phone: z.string().max(40).optional(),
+    website: z.string().max(200).optional(),
+    permissionGroups: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(100).optional(),
+    conditionIn: z.string().max(500).optional(),
+  }).optional(),
+});
+
+const userTargetSchema = z.object({ targetUserId: z.string().regex(/^[a-fA-F0-9]{24}$/) });
+const impersonationSchema = z.object({ reason: z.string().trim().min(8).max(500) });
 
 const forgotPasswordSchema = z.object({
   email: z.string().trim().email(),
@@ -56,11 +80,27 @@ const createAssetSchema = z.object({
   vendorId: nullableOptionalId,
   warrantyExpiry: z.string().datetime().optional().or(z.literal('')),
   location: z.string().max(120).optional(),
+  locationRecord: nullableOptionalId,
   notes: z.string().max(2000).optional(),
 });
 
 const assetIdParamSchema = z.object({
   id: z.string().regex(/^[a-fA-F0-9]{24}$/),
+});
+const locationCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  type: z.enum(['country', 'state', 'city', 'campus', 'building', 'floor', 'room', 'other']).optional(),
+  parent: nullableOptionalId,
+  country: z.string().max(80).optional(),
+  state: z.string().max(80).optional(),
+  city: z.string().max(80).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().or(z.literal('')),
+  notes: z.string().max(1000).optional(),
+});
+const locationUpdateSchema = locationCreateSchema.partial();
+const locationIdParamSchema = z.object({ id: z.string().regex(/^[a-fA-F0-9]{24}$/) });
+const checkoutIdParamSchema = z.object({
+  checkoutId: z.string().regex(/^[a-fA-F0-9]{24}$/),
 });
 
 const workflowRequestCreateSchema = z.object({
@@ -152,6 +192,34 @@ const bulkCheckoutSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['assetIds'], message: 'Each asset can only be selected once' });
   }
 });
+
+const kitCheckoutSchema = z.object({
+  assignedTo: z.object({
+    name: z.string().trim().min(1).max(120),
+    email: z.string().trim().email().or(z.literal('')).optional(),
+    department: z.string().trim().max(120).optional(),
+  }),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+const kitItemSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  quantity: z.coerce.number().int().min(1).max(1000).default(1),
+  asset: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
+  component: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
+}).superRefine((item, context) => {
+  if (Boolean(item.asset) === Boolean(item.component)) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Each kit item must reference exactly one asset or component' });
+  if (item.asset && item.quantity !== 1) context.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: 'Serialized assets must have quantity one' });
+});
+const kitCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().max(100).optional(),
+  description: z.string().trim().max(1000).optional(),
+  active: z.boolean().optional(),
+  items: z.array(kitItemSchema).max(100).optional().default([]),
+});
+const kitUpdateSchema = kitCreateSchema.partial();
 
 const returnAssignmentSchema = z.object({
   conditionOnReturn: z.string().max(500).optional(),
@@ -370,7 +438,7 @@ const institutionConfigurationSchema = z.object({
   auditIntervalDays: z.number().int().min(1).max(3650).optional(),
   assetCategories: z.array(z.string().trim().min(1).max(80)).min(1).max(100).optional().superRefine((categories, context) => {
     if (categories && new Set(categories.map((category) => category.toLocaleLowerCase('en-US'))).size !== categories.length) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: 'Asset categories must be unique' });
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'Inventory categories must be unique' });
     }
   }),
   assetModels: z.array(z.string().trim().min(1).max(80)).max(250).optional().superRefine((models, context) => {
@@ -378,9 +446,14 @@ const institutionConfigurationSchema = z.object({
       context.addIssue({ code: z.ZodIssueCode.custom, message: 'Asset models must be unique' });
     }
   }),
+  maintenanceTypes: z.array(z.string().trim().min(1).max(80)).min(1).max(50).optional().superRefine((types, context) => {
+    if (types && new Set(types.map((type) => type.toLocaleLowerCase('en-US'))).size !== types.length) context.addIssue({ code: z.ZodIssueCode.custom, message: 'Maintenance types must be unique' });
+  }),
   assetStatusLabels: z.array(z.object({
     status: z.enum(STATUSES),
     label: z.string().trim().min(1).max(60),
+    category: z.enum(['deployable', 'undeployable', 'archived', 'pending']).optional().default('undeployable'),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().default('#64748b'),
   })).max(STATUSES.length).optional().superRefine((labels, context) => {
     if (!labels) return;
     if (new Set(labels.map(({ status }) => status)).size !== labels.length) {
@@ -417,6 +490,7 @@ const institutionConfigurationSchema = z.object({
     weekStartsOn: z.number().int().min(0).max(6).optional(),
     defaultDashboard: z.enum(['operations', 'personal']).optional(),
     requireAssetAcceptance: z.boolean().optional(),
+    assetAcceptanceTerms: z.string().trim().max(10000).optional(),
   }).optional(),
   notificationSettings: z.object({
     alertEmails: z.array(z.string().trim().email().max(254)).max(20).optional().superRefine((emails, context) => {
@@ -427,6 +501,11 @@ const institutionConfigurationSchema = z.object({
     warrantyReminderDays: z.array(z.number().int().min(1).max(365)).max(12).optional().superRefine((days, context) => {
       if (days && new Set(days).size !== days.length) {
         context.addIssue({ code: z.ZodIssueCode.custom, message: 'Warranty reminder days must be unique' });
+      }
+    }),
+    licenseReminderDays: z.array(z.number().int().min(1).max(365)).max(12).optional().superRefine((days, context) => {
+      if (days && new Set(days).size !== days.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'License reminder days must be unique' });
       }
     }),
   }).optional(),
@@ -470,6 +549,7 @@ const permissionGroupSchema = z.object({
   name: z.string().trim().min(2).max(100),
   description: z.string().trim().max(500).optional().default(''),
   modules: permissionGroupModulesSchema,
+  permissions: z.array(z.enum([...PERMISSION_KEYS])).max(PERMISSION_KEYS.length).optional().default([]),
   memberIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(500).optional().default([]),
 });
 
@@ -477,6 +557,7 @@ const permissionGroupUpdateSchema = z.object({
   name: z.string().trim().min(2).max(100).optional(),
   description: z.string().trim().max(500).optional(),
   modules: permissionGroupModulesSchema.optional(),
+  permissions: z.array(z.enum([...PERMISSION_KEYS])).max(PERMISSION_KEYS.length).optional(),
   memberIds: z.array(z.string().regex(/^[a-fA-F0-9]{24}$/)).max(500).optional(),
 });
 
@@ -538,10 +619,17 @@ module.exports = {
   registerSchema,
   loginSchema,
   createUserSchema,
+    userBulkActionSchema,
+    userTargetSchema,
+    impersonationSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   createAssetSchema,
   assetIdParamSchema,
+  locationCreateSchema,
+  locationUpdateSchema,
+  locationIdParamSchema,
+  checkoutIdParamSchema,
   workflowRequestCreateSchema,
   workflowRequestRejectionSchema,
   assetAuditCreateSchema,
@@ -554,6 +642,9 @@ module.exports = {
   updateAssetSchema,
   createAssignmentSchema,
   bulkCheckoutSchema,
+  kitCheckoutSchema,
+  kitCreateSchema,
+  kitUpdateSchema,
   returnAssignmentSchema,
   accessoryCheckoutSchema,
   consumableIssueSchema,

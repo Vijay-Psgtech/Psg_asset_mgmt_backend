@@ -1,5 +1,12 @@
 const mongoose = require('mongoose');
 
+const issueTransferSchema = new mongoose.Schema({
+  from: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  to: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  transferredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  transferredAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 /**
  * Consumables (toner, cables cut to length, cleaning supplies) are issued and never returned —
  * unlike Accessory, there's no checkinDate here. Stock only ever goes down until restocked.
@@ -16,6 +23,7 @@ const consumableIssueSchema = new mongoose.Schema(
     issuedDate: { type: Date, default: Date.now },
     issuedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String, trim: true },
+    transferHistory: { type: [issueTransferSchema], default: [] },
   },
   { _id: true, timestamps: true }
 );

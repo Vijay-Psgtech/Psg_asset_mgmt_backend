@@ -23,11 +23,10 @@ const conversationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-conversationSchema.pre('validate', function validateDirectMembers(next) {
+conversationSchema.pre('validate', function validateDirectMembers() {
   if (this.type === 'direct' && this.members.length !== 2) {
     this.invalidate('members', 'A direct conversation must have exactly two members');
   }
-  next();
 });
 
 conversationSchema.index({ institution: 1, 'members.user': 1, lastMessageAt: -1 });

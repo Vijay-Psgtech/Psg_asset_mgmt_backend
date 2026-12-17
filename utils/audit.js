@@ -31,6 +31,11 @@ async function recordAudit({ req, action, entityType, entityId, entityLabel, cha
       performedBy: req.user
         ? { id: req.user._id, name: req.user.name, email: req.user.email }
         : undefined,
+      impersonation: req.impersonation ? {
+        actorId: req.impersonation.actor.id,
+        actorEmail: req.impersonation.actor.email,
+        reason: req.impersonation.reason,
+      } : undefined,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
     });

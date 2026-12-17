@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import {
   Asset,
   clearDatabase,
@@ -22,10 +22,6 @@ beforeEach(async () => {
   await clearDatabase();
 });
 
-afterEach(() => {
-  jest.useRealTimers();
-});
-
 afterAll(async () => {
   await disconnect();
 });
@@ -33,10 +29,6 @@ afterAll(async () => {
 describe('warranty reminder job', () => {
   it('notifies once at the 90/60/30/7-day windows and remains idempotent when rerun', async () => {
     const now = new Date('2025-01-01T12:00:00.000Z');
-    jest.useFakeTimers({
-      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-    });
-    jest.setSystemTime(now);
 
     const institution = await createTestInstitution();
     const admin = await createTestUser({
@@ -68,8 +60,8 @@ describe('warranty reminder job', () => {
       warrantyExpiry: new Date(Date.UTC(2025, 1, 1, 12)),
     });
 
-    const firstRun = await runWarrantyReminderJob();
-    const secondRun = await runWarrantyReminderJob();
+    const firstRun = await runWarrantyReminderJob({ now });
+    const secondRun = await runWarrantyReminderJob({ now });
 
     expect(firstRun).toBe(8);
     expect(secondRun).toBe(0);

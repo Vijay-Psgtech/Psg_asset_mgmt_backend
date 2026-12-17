@@ -19,6 +19,7 @@ const Notification = require('../models/Notification');
 const Assignment = require('../models/Assignment');
 const Maintenance = require('../models/Maintenance');
 const Ticket = require('../models/Ticket');
+const ApiToken = require('../models/ApiToken');
 const { UPLOAD_ROOT } = require('../middleware/upload');
 
 const mongoUri = process.env.TEST_MONGO_URI;
@@ -41,6 +42,7 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
     Assignment.init(),
     Maintenance.init(),
     Ticket.init(),
+    ApiToken.init(),
   ]);
   let assetId;
   t.after(async () => {
@@ -107,6 +109,27 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
     );
     assert.equal((await request(app).get('/api/assignments').set('Authorization', `Bearer ${sessionMember.token}`)).status, 403);
     assert.equal((await request(app).get('/api/maintenance').set('Authorization', `Bearer ${sessionMember.token}`)).status, 403);
+    assert.equal(sessionSuper.user.institution, null, 'superadmin starts without an institution selection');
+    const unscopedTokenList = await request(app).get('/api/api-tokens').set('Authorization', `Bearer ${sessionSuper.token}`);
+    assert.equal(unscopedTokenList.status, 403);
+    assert.match(unscopedTokenList.body.message, /select an institution/i);
+    const tokenList = await request(app).get('/api/api-tokens').set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(tokenList.status, 200, tokenList.text);
+    assert.deepEqual(tokenList.body.tokens, []);
+    const invalidToken = await request(app).post('/api/api-tokens').set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ name: 'Invalid token', scopes: ['assets:read', 'assets:read'], expiresInDays: 90 });
+    assert.equal(invalidToken.status, 400);
+    const createdToken = await request(app).post('/api/api-tokens').set('Authorization', `Bearer ${sessionA.token}`)
+      .send({ name: 'Test integration', scopes: ['assets:read'], expiresInDays: 90 });
+    assert.equal(createdToken.status, 201, createdToken.text);
+    const listedToken = await request(app).get('/api/api-tokens').set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(listedToken.status, 200, listedToken.text);
+    assert.equal(listedToken.body.tokens.length, 1);
+    assert.equal(listedToken.body.tokens[0].tokenHash, undefined);
+    const revokedToken = await request(app).delete(`/api/api-tokens/${createdToken.body.token.id}`)
+      .set('Authorization', `Bearer ${sessionA.token}`);
+    assert.equal(revokedToken.status, 200, revokedToken.text);
+    assert.ok((await request(app).get('/api/api-tokens').set('Authorization', `Bearer ${sessionA.token}`)).body.tokens[0].revokedAt);
 
     const registration = await request(app)
       .post('/api/auth/register')
@@ -431,8 +454,13 @@ test('Mongo-backed API contracts, auth, tenant access, CRUD, files, dashboard, a
     );
   });
 
+  // The logout flow above revokes the user's active token version, including
+  // the earlier sessionA access token. Use a fresh session for the final CRUD
+  // assertion rather than expecting a revoked token to remain authorized.
+  const postLogoutSession = await login(adminA.email);
   const deleted = await request(app).delete(`/api/assets/${assetId}`)
-    .set('Authorization', `Bearer ${sessionA.token}`);
-  assert.equal(deleted.status, 204);
-  assert.equal(await Asset.exists({ _id: assetId }), null);
+    .set('Authorization', `Bearer ${postLogoutSession.token}`);
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.asset.status, 'deleted');
+  assert.ok(await Asset.exists({ _id: assetId, deletedAt: { $ne: null } }));
 });

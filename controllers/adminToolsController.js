@@ -1,12 +1,14 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const Asset = require('../models/Asset');
-const User = require('../models/User');
+const DataRetentionPolicy = require('../models/DataRetentionPolicy');
 const { backupDatabase } = require('../scripts/backupDatabase');
 const { testBackupRestore } = require('../scripts/testBackupRestore');
 const { recordAudit } = require('../utils/audit');
 const { NotFoundError, ValidationError } = require('../utils/errors');
 const asyncHandler = require('../utils/asyncHandler');
+const { getPolicy, previewPurge, runDataRetention, defaultPolicy } = require('../services/dataRetention');
+const { getSecurityReadiness } = require('../utils/securityReadiness');
+const privacyController = require('./privacyController');
 
 const BACKUP_PATTERN = /^asset-manager-\d{8}T\d{6}Z-[a-f0-9]{6}\.ambak$/;
 const backupDirectory = () => path.resolve(process.env.BACKUP_DIR || path.join(__dirname, '..', 'backups'));
@@ -69,10 +71,35 @@ exports.downloadBackup = asyncHandler(async (req, res, next) => {
 });
 
 exports.purgePreview = asyncHandler(async (req, res) => {
-  const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  const [assets, users] = await Promise.all([
-    Asset.countDocuments({ status: 'deleted', deletedAt: { $lt: cutoff } }),
-    User.countDocuments({ deletedAt: { $lt: cutoff } }),
-  ]);
-  res.json({ gracePeriodDays: 30, cutoff, eligible: { assets, users }, destructiveActionAvailable: false });
+  const preview = await previewPurge();
+  res.json({ ...preview, destructiveActionAvailable: true, requiredConfirmation: 'PURGE EXPIRED DATA' });
 });
+
+exports.getRetentionPolicy = asyncHandler(async (_req, res) => {
+  const policy = await getPolicy();
+  res.json({ policy, defaults: defaultPolicy });
+});
+
+exports.updateRetentionPolicy = asyncHandler(async (req, res) => {
+  const policy = await DataRetentionPolicy.findOneAndUpdate(
+    { key: 'global' },
+    { $set: { ...req.body, updatedBy: req.user._id } },
+    { returnDocument: 'after', upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  );
+  await recordAudit({ req, action: 'data_retention_update', entityType: 'DataRetentionPolicy', entityId: policy._id, changes: req.body });
+  res.json({ policy });
+});
+
+exports.runPurge = asyncHandler(async (req, res) => {
+  if (req.body.confirmation !== 'PURGE EXPIRED DATA') throw new ValidationError('Type PURGE EXPIRED DATA to confirm this permanent deletion.');
+  const result = await runDataRetention();
+  await recordAudit({ req, action: 'data_purge', entityType: 'DataRetentionPolicy', entityLabel: 'Expired records purged', changes: result });
+  res.json({ completed: true, result, preview: await previewPurge() });
+});
+
+exports.securityReadiness = asyncHandler(async (_req, res) => {
+  res.json(getSecurityReadiness());
+});
+
+exports.listPrivacyRequests = privacyController.listRequestsForAdmin;
+exports.reviewPrivacyRequest = privacyController.reviewRequest;

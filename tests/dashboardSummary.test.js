@@ -5,6 +5,7 @@ const Asset = require('../models/Asset');
 const Assignment = require('../models/Assignment');
 const Accessory = require('../models/Accessory');
 const Consumable = require('../models/Consumable');
+const Component = require('../models/Component');
 const License = require('../models/License');
 const User = require('../models/User');
 const Ticket = require('../models/Ticket');
@@ -36,6 +37,7 @@ function setupDashboardMocks(disabledModules = []) {
   mockMethod(License, 'countDocuments', async () => 3, restore);
   mockMethod(Accessory, 'countDocuments', async () => 2, restore);
   mockMethod(Consumable, 'countDocuments', async () => 1, restore);
+  mockMethod(Component, 'countDocuments', async () => 7, restore);
   mockMethod(User, 'countDocuments', async () => 5, restore);
   mockMethod(Maintenance, 'countDocuments', async () => 2, restore);
   mockMethod(Ticket, 'aggregate', async () => {
@@ -67,6 +69,7 @@ test('dashboard summary returns asset totals and a live ticket status breakdown'
   try {
     const summary = await getSummary(institutionId);
     assert.equal(summary.totalAssets, 12);
+    assert.equal(summary.totals.components, 7);
     assert.equal(summary.ticketDashboardEnabled, true);
     assert.equal(summary.openTickets, 6);
     assert.deepEqual(summary.ticketsByStatus, {

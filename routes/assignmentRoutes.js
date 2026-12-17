@@ -15,20 +15,20 @@ const {
 const { bulkCheckoutSchema, assetIdParamSchema } = require('../utils/schemas');
 const validate = require('../middleware/validate');
 
-const { requireAuth, requireRole } = require('../middleware/auth');
+const { requireAuth, requirePermission } = require('../middleware/auth');
 
 router.use(requireAuth);
 
 router.get('/my-dashboard', getMyDashboard);
 router.patch('/:id/accept', validate(assetIdParamSchema, 'params'), acceptAssignment);
-router.use(requireRole('admin', 'superadmin', 'asset_manager'));
-router.get('/unaccepted', getUnacceptedAssignments);
-router.get('/', getAssignments);
-router.get('/:id', getAssignment);
-router.post('/checkout', checkoutAsset);
-router.post('/bulk-checkout', validate(bulkCheckoutSchema), bulkCheckoutAssets);
-router.patch('/:id/checkin', checkinAsset);
-router.patch('/:id/transfer', transferAsset);
-router.delete('/:id', deleteAssignment);
+const allocationRoles = ['admin', 'asset_manager'];
+router.get('/unaccepted', requirePermission('assignments.read', allocationRoles), getUnacceptedAssignments);
+router.get('/', requirePermission('assignments.read', allocationRoles), getAssignments);
+router.get('/:id', requirePermission('assignments.read', allocationRoles), getAssignment);
+router.post('/checkout', requirePermission('assignments.checkout', allocationRoles), checkoutAsset);
+router.post('/bulk-checkout', requirePermission('assignments.checkout', allocationRoles), validate(bulkCheckoutSchema), bulkCheckoutAssets);
+router.patch('/:id/checkin', requirePermission('assignments.checkin', allocationRoles), checkinAsset);
+router.patch('/:id/transfer', requirePermission('assignments.transfer', allocationRoles), transferAsset);
+router.delete('/:id', requirePermission('assignments.delete', allocationRoles), deleteAssignment);
 
 module.exports = router;

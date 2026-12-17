@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const Asset = require('../models/Asset');
 const Assignment = require('../models/Assignment');
+const Institution = require('../models/Institution');
+const { assertAvailableStatusIsDeployable } = require('./assetStatusPolicy');
 const { ConflictError, NotFoundError, ValidationError } = require('../utils/errors');
 
 async function inTransaction(operation) {
@@ -25,12 +27,15 @@ async function allocateInSession(session, {
   conditionOut,
   notes,
   acceptanceStatus = 'not_required',
+  acceptanceTerms = '',
+  availableStatusType,
 }) {
   const asset = await Asset.findOne({ _id: assetId, institution }).session(session);
   if (!asset) throw new NotFoundError('Asset not found');
   if (asset.status !== 'available') {
     throw new ConflictError(`Asset is currently "${asset.status}" and cannot be checked out`);
   }
+  assertAvailableStatusIsDeployable({ assetStatusLabels: availableStatusType ? [{ status: 'available', category: availableStatusType }] : [] });
   if (!assignedTo?.name) throw new ValidationError('assignedTo.name is required');
 
   const [assignment] = await Assignment.create([{
@@ -43,6 +48,7 @@ async function allocateInSession(session, {
     notes,
     status: 'assigned',
     acceptanceStatus,
+    acceptanceTerms: acceptanceStatus === 'pending' ? acceptanceTerms : '',
   }], { session });
 
   asset.status = 'assigned';
@@ -52,7 +58,9 @@ async function allocateInSession(session, {
 }
 
 async function allocateAsset(data) {
-  return inTransaction((session) => allocateInSession(session, data));
+  const configuration = await Institution.findById(data.institution).select('configuration.assetStatusLabels').lean();
+  const availableStatusType = configuration?.configuration?.assetStatusLabels?.find((entry) => entry.status === 'available')?.category;
+  return inTransaction((session) => allocateInSession(session, { ...data, availableStatusType }));
 }
 
 async function allocateAssets({ assetIds, ...allocation }) {
@@ -61,10 +69,12 @@ async function allocateAssets({ assetIds, ...allocation }) {
     throw new ValidationError('Each asset can only appear once in a bulk checkout');
   }
   if (!uniqueAssetIds.length) throw new ValidationError('Select at least one asset');
+  const configuration = await Institution.findById(allocation.institution).select('configuration.assetStatusLabels').lean();
+  const availableStatusType = configuration?.configuration?.assetStatusLabels?.find((entry) => entry.status === 'available')?.category;
   return inTransaction(async (session) => {
     const assignments = [];
     for (const assetId of uniqueAssetIds) {
-      assignments.push(await allocateInSession(session, { ...allocation, assetId }));
+      assignments.push(await allocateInSession(session, { ...allocation, assetId, availableStatusType }));
     }
     return assignments;
   });
@@ -116,6 +126,7 @@ async function transferAssignment({
   transferredBy,
   assignedTo,
   acceptanceStatus = 'not_required',
+  acceptanceTerms = '',
 }) {
   if (!assignedTo?.name?.trim()) throw new ValidationError('assignedTo.name is required');
 
@@ -134,6 +145,7 @@ async function transferAssignment({
     });
     assignment.assignedTo = assignedTo;
     assignment.acceptanceStatus = acceptanceStatus;
+    assignment.acceptanceTerms = acceptanceStatus === 'pending' ? acceptanceTerms : '';
     assignment.acceptedAt = null;
     await assignment.save({ session });
     return assignment;

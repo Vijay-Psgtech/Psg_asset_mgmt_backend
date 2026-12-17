@@ -20,6 +20,10 @@ const authLimiter = rateLimit({
 router.post('/register', authLimiter, validate(registerSchema), requireAuth, requireRole('superadmin'), authController.register);
 router.post('/login', authLimiter, validate(loginSchema), authController.login);
 router.get('/ldap-status', authController.ldapStatus);
+router.get('/saml/status', authController.samlStatus);
+router.get('/saml/metadata', authController.samlMetadata);
+router.get('/saml/login', authLimiter, authController.samlLogin);
+router.post('/saml/callback', express.urlencoded({ extended: false, limit: '100kb' }), authLimiter, authController.samlCallback);
 router.post('/forgot-password', authLimiter, validate(forgotPasswordSchema), authController.requestPasswordReset);
 router.post('/reset-password', authLimiter, validate(resetPasswordSchema), authController.resetPassword);
 router.post('/refresh', authController.refresh);

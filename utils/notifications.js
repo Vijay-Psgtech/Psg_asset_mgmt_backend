@@ -66,6 +66,31 @@ async function sendEmail({ to, subject, text }) {
   }
 }
 
+async function sendAssignmentWebhook({ event, asset, assignedTo, actor, dueDate }) {
+  const urls = [process.env.SLACK_ASSIGNMENT_WEBHOOK_URL, process.env.TEAMS_ASSIGNMENT_WEBHOOK_URL].filter(Boolean);
+  if (!urls.length) return [];
+  const assetName = asset?.name || 'Asset';
+  const assetTag = asset?.assetTag ? ` (${asset.assetTag})` : '';
+  const person = assignedTo?.name || 'unassigned user';
+  const verb = event === 'checkin' ? 'checked in' : event === 'transfer' ? 'transferred to' : 'checked out to';
+  const text = `${assetName}${assetTag} ${verb} ${person} by ${actor || 'Asset Manager'}${dueDate ? `; due ${new Date(dueDate).toLocaleDateString()}` : ''}.`;
+  return Promise.all(urls.map(async (url) => {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error(`Webhook returned HTTP ${response.status}`);
+      return true;
+    } catch (error) {
+      console.error('[notifications] assignment webhook delivery failed:', error.message);
+      return false;
+    }
+  }));
+}
+
 async function sendPasswordResetEmail(message) {
   if ((process.env.PASSWORD_RESET_DELIVERY || 'smtp') === 'console') {
     if (process.env.NODE_ENV === 'production') return false;
@@ -122,6 +147,7 @@ module.exports = {
   notifyCurrentAssignee,
   notifySafely,
   sendEmail,
+  sendAssignmentWebhook,
   isEmailConfigured,
   emailConfigurationIssues,
   isPasswordResetDeliveryConfigured,

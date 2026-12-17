@@ -1,0 +1,12 @@
+const express = require('express');
+const { requireAuth, requireRole } = require('../middleware/auth');
+const controller = require('../controllers/locationController');
+const validate = require('../middleware/validate');
+const { locationCreateSchema, locationUpdateSchema, locationIdParamSchema } = require('../utils/schemas');
+const router = express.Router();
+router.use(requireAuth);
+router.get('/', controller.list);
+router.post('/', requireRole('admin', 'superadmin'), validate(locationCreateSchema), controller.create);
+router.patch('/:id', requireRole('admin', 'superadmin'), validate(locationIdParamSchema, 'params'), validate(locationUpdateSchema), controller.update);
+router.delete('/:id', requireRole('admin', 'superadmin'), validate(locationIdParamSchema, 'params'), controller.remove);
+module.exports = router;

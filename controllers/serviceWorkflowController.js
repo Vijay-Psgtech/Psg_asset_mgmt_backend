@@ -210,7 +210,7 @@ const updateDeploymentStatusCallback = asyncHandler(async (req, res) => {
       },
       $push: { history: historyEntry },
     },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!updated) throw new ConflictError('A newer deployment callback was already processed');
   res.json({ id: updated._id, status: updated.status, updatedAt: updated.updatedAt });

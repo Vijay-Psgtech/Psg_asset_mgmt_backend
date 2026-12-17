@@ -1,5 +1,6 @@
 const Maintenance = require('../models/Maintenance');
 const Asset = require('../models/Asset');
+const Institution = require('../models/Institution');
 const { ValidationError } = require('../utils/errors');
 const { notifyCurrentAssignee, notifySafely } = require('../utils/notifications');
 const { scopeInstitution } = require('../utils/institutionScope');
@@ -8,6 +9,17 @@ const normalizeStatus = (value) => {
   if (!value || value === 'all') return null;
   if (value === 'overdue') return 'overdue';
   return value;
+};
+
+exports.getMaintenanceTypes = async (req, res, next) => {
+  try {
+    const institutionId = scopeInstitution(req, {}).institution;
+    if (!institutionId) throw new ValidationError('Select an institution to view maintenance types');
+    const institution = await Institution.findById(institutionId).select('configuration.maintenanceTypes').lean();
+    if (!institution) return res.status(404).json({ message: 'Institution not found' });
+    const types = institution.configuration?.maintenanceTypes?.length ? institution.configuration.maintenanceTypes : require('../models/Maintenance').TYPES;
+    res.json({ types });
+  } catch (err) { next(err); }
 };
 
 exports.getMaintenanceRecords = async (req, res, next) => {
@@ -93,11 +105,15 @@ exports.createMaintenanceRecord = async (req, res, next) => {
 
     const asset = await Asset.findOne({ _id: assetId, ...scopeInstitution(req, {}) });
     if (!asset) return res.status(404).json({ message: 'Asset not found' });
+    const institution = await Institution.findById(asset.institution).select('configuration.maintenanceTypes').lean();
+    const configuredTypes = institution?.configuration?.maintenanceTypes?.length ? institution.configuration.maintenanceTypes : require('../models/Maintenance').TYPES;
+    const resolvedType = type || configuredTypes[0];
+    if (!configuredTypes.includes(resolvedType)) throw new ValidationError('Choose a configured maintenance type');
 
     const record = await Maintenance.create({
       institution: asset.institution,
       asset: assetId,
-      type: type || 'Repair',
+      type: resolvedType,
       title,
       description: description || '',
       vendor: vendor || '',
@@ -115,6 +131,7 @@ exports.createMaintenanceRecord = async (req, res, next) => {
 
     // Reflect an active repair on the asset itself; leave 'Scheduled'/future inspections alone.
     if (['Open', 'In Progress'].includes(record.status)) {
+      if (asset.status !== 'in_maintenance') asset.maintenancePreviousStatus = asset.status;
       asset.status = 'in_maintenance';
       await asset.save();
     }
@@ -141,6 +158,12 @@ exports.updateMaintenanceRecord = async (req, res, next) => {
     const record = await Maintenance.findOne({ _id: req.params.id, ...scopeInstitution(req, {}) }).populate('asset');
     if (!record) return res.status(404).json({ message: 'Maintenance record not found' });
 
+    if (req.body.type !== undefined) {
+      const institution = await Institution.findById(record.institution).select('configuration.maintenanceTypes').lean();
+      const configuredTypes = institution?.configuration?.maintenanceTypes?.length ? institution.configuration.maintenanceTypes : require('../models/Maintenance').TYPES;
+      if (!configuredTypes.includes(req.body.type)) throw new ValidationError('Choose a configured maintenance type');
+    }
+
     const editable = ['type', 'title', 'description', 'vendor', 'cost', 'startDate', 'dueDate', 'status', 'priority', 'assignee', 'team', 'recurring', 'notes'];
     editable.forEach((field) => {
       if (req.body[field] !== undefined) record[field] = req.body[field];
@@ -161,10 +184,14 @@ exports.updateMaintenanceRecord = async (req, res, next) => {
         _id: { $ne: record._id },
       });
       if (!stillOpen && record.asset.status === 'in_maintenance') {
-        record.asset.status = 'available';
+        record.asset.status = record.asset.maintenancePreviousStatus && !['in_maintenance', 'assigned', 'archived', 'deleted'].includes(record.asset.maintenancePreviousStatus)
+          ? record.asset.maintenancePreviousStatus
+          : 'available';
+        record.asset.maintenancePreviousStatus = null;
         await record.asset.save();
       }
     } else if (record.asset && ['Open', 'In Progress'].includes(record.status)) {
+      if (record.asset.status !== 'in_maintenance') record.asset.maintenancePreviousStatus = record.asset.status;
       record.asset.status = 'in_maintenance';
       await record.asset.save();
     }

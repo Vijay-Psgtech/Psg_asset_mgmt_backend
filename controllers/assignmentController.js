@@ -7,11 +7,12 @@ const AssetRequest = require('../models/AssetRequest');
 const Eula = require('../models/Eula');
 const Institution = require('../models/Institution');
 const { recordAudit } = require('../utils/audit');
-const { ConflictError, ForbiddenError, NotFoundError } = require('../utils/errors');
-const { findUserByPerson, notifySafely, notifyUser } = require('../utils/notifications');
+const { ConflictError, ForbiddenError, NotFoundError, ValidationError } = require('../utils/errors');
+const { findUserByPerson, notifySafely, notifyUser, sendAssignmentWebhook } = require('../utils/notifications');
 const { scopeInstitution } = require('../utils/institutionScope');
 const allocationService = require('../services/allocation.service');
 const asyncHandler = require('../utils/asyncHandler');
+const crypto = require('node:crypto');
 
 // GET /api/assignments/my-dashboard
 exports.getMyDashboard = async (req, res, next) => {
@@ -144,6 +145,13 @@ exports.acceptAssignment = asyncHandler(async (req, res) => {
   }
   if (assignment.status === 'returned') throw new ConflictError('This assignment has already been checked in');
   if (assignment.acceptanceStatus !== 'pending') throw new ConflictError('This assignment is not awaiting acceptance');
+  const signature = req.body?.signature;
+  if (typeof signature !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(signature) || signature.length > 140000) {
+    throw new ValidationError('A valid PNG signature is required');
+  }
+  assignment.acceptanceSignature = signature;
+  assignment.acceptanceSignatureHash = crypto.createHash('sha256').update(signature).digest('hex');
+  assignment.acceptanceSigner = req.user._id;
   assignment.acceptanceStatus = 'accepted';
   assignment.acceptedAt = new Date();
   await assignment.save();
@@ -183,7 +191,7 @@ exports.checkoutAsset = async (req, res, next) => {
     }
 
     const institutionId = scopeInstitution(req, {}).institution;
-    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance configuration.generalSettings.assetAcceptanceTerms').lean() : null;
     const assignment = await allocationService.allocateAsset({
       assetId,
       institution: institutionId,
@@ -193,8 +201,10 @@ exports.checkoutAsset = async (req, res, next) => {
       conditionOut,
       notes,
       acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
+      acceptanceTerms: institution?.configuration?.generalSettings?.assetAcceptanceTerms || 'I acknowledge receipt of this asset and agree to follow the organization\'s acceptable use and care policies.',
     });
     const populated = await assignment.populate('asset', 'name assetTag category status');
+    await recordAudit({ req, action: 'checkout', entityType: 'Asset', entityId: populated.asset._id, entityLabel: populated.asset.assetTag, changes: { assignment: assignment._id, assignedTo } });
     const assignedUser = await findUserByPerson(assignedTo);
     await notifySafely(() => notifyUser({
       user: assignedUser,
@@ -204,6 +214,7 @@ exports.checkoutAsset = async (req, res, next) => {
       entityType: 'Assignment',
       entityId: assignment._id,
     }));
+    await notifySafely(() => sendAssignmentWebhook({ event: 'checkout', asset: populated.asset, assignedTo, actor: req.user.name, dueDate }));
     res.status(201).json(populated);
   } catch (err) {
     next(err);
@@ -214,7 +225,7 @@ exports.bulkCheckoutAssets = async (req, res, next) => {
   try {
     const { assetIds, assignedTo, dueDate, conditionOut, notes } = req.body;
     const institutionId = scopeInstitution(req, {}).institution;
-    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance configuration.generalSettings.assetAcceptanceTerms').lean() : null;
     const assignments = await allocationService.allocateAssets({
       assetIds,
       institution: institutionId,
@@ -224,8 +235,10 @@ exports.bulkCheckoutAssets = async (req, res, next) => {
       conditionOut,
       notes,
       acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
+      acceptanceTerms: institution?.configuration?.generalSettings?.assetAcceptanceTerms || 'I acknowledge receipt of this asset and agree to follow the organization\'s acceptable use and care policies.',
     });
     const populated = await Promise.all(assignments.map((assignment) => assignment.populate('asset', 'name assetTag category status')));
+    await Promise.all(populated.map((item) => recordAudit({ req, action: 'checkout', entityType: 'Asset', entityId: item.asset._id, entityLabel: item.asset.assetTag, changes: { assignment: item._id, assignedTo } })));
     const assignedUser = await findUserByPerson(assignedTo);
     await notifySafely(() => Promise.all(populated.map((assignment) => notifyUser({
       user: assignedUser,
@@ -235,6 +248,7 @@ exports.bulkCheckoutAssets = async (req, res, next) => {
       entityType: 'Assignment',
       entityId: assignment._id,
     }))));
+    await notifySafely(() => Promise.all(populated.map((assignment) => sendAssignmentWebhook({ event: 'checkout', asset: assignment.asset, assignedTo, actor: req.user.name, dueDate }))));
     res.status(201).json({ assignments: populated });
   } catch (err) {
     next(err);
@@ -253,6 +267,7 @@ exports.checkinAsset = async (req, res, next) => {
       conditionIn,
       notes,
     });
+    await recordAudit({ req, action: 'return', entityType: 'Asset', entityId: assignment.asset?._id || assignment.asset, entityLabel: assignment.asset?.assetTag, changes: { assignment: assignment._id, assignedTo: assignment.assignedTo, conditionIn } });
 
     const assignedUser = await findUserByPerson(assignment.assignedTo);
     await notifySafely(() => notifyUser({
@@ -263,6 +278,7 @@ exports.checkinAsset = async (req, res, next) => {
       entityType: 'Assignment',
       entityId: assignment._id,
     }));
+    await notifySafely(() => sendAssignmentWebhook({ event: 'checkin', asset: assignment.asset, assignedTo: assignment.assignedTo, actor: req.user.name }));
     res.json(assignment);
   } catch (err) {
     next(err);
@@ -272,15 +288,19 @@ exports.checkinAsset = async (req, res, next) => {
 exports.transferAsset = async (req, res, next) => {
   try {
     const institutionId = scopeInstitution(req, {}).institution;
-    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance').lean() : null;
+    const institution = institutionId ? await Institution.findById(institutionId).select('configuration.generalSettings.requireAssetAcceptance configuration.generalSettings.assetAcceptanceTerms').lean() : null;
     const assignment = await allocationService.transferAssignment({
       assignmentId: req.params.id,
       institution: institutionId,
       transferredBy: req.user?._id,
       assignedTo: req.body.assignedTo,
       acceptanceStatus: institution?.configuration?.generalSettings?.requireAssetAcceptance ? 'pending' : 'not_required',
+      acceptanceTerms: institution?.configuration?.generalSettings?.assetAcceptanceTerms || 'I acknowledge receipt of this asset and agree to follow the organization\'s acceptable use and care policies.',
     });
-    res.json(assignment);
+    const populated = await assignment.populate('asset', 'name assetTag');
+    await recordAudit({ req, action: 'transfer', entityType: 'Asset', entityId: populated.asset._id, entityLabel: populated.asset.assetTag, changes: { assignment: assignment._id, assignedTo: populated.assignedTo } });
+    await notifySafely(() => sendAssignmentWebhook({ event: 'transfer', asset: populated.asset, assignedTo: populated.assignedTo, actor: req.user.name }));
+    res.json(populated);
   } catch (err) {
     next(err);
   }

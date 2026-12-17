@@ -82,7 +82,7 @@ async function upsertOnInsert(Model, filter, values) {
   return Model.findOneAndUpdate(
     filter,
     { $setOnInsert: values },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
   );
 }
 
@@ -178,7 +178,7 @@ async function seedPortalDemoData(config) {
           },
         },
       },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true },
     );
     institutions.push(institution);
   }

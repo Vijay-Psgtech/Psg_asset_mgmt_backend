@@ -13,11 +13,7 @@ const maintenanceSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    type: {
-      type: String,
-      enum: TYPES,
-      default: 'Repair',
-    },
+    type: { type: String, trim: true, maxlength: 80, default: 'Repair' },
     title: { type: String, required: true, trim: true },
     description: { type: String, trim: true },
     vendor: { type: String, trim: true },

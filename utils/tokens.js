@@ -13,7 +13,7 @@ function normalizeInstitutionIds(institutions) {
     .filter(Boolean);
 }
 
-function signAccessToken(user) {
+function signAccessToken(user, extraClaims = {}, expiresIn = process.env.ACCESS_TOKEN_TTL || '15m') {
   const institutionId = normalizeInstitutionId(user.institution);
   const institutions = normalizeInstitutionIds(user.institutions || []);
 
@@ -23,9 +23,11 @@ function signAccessToken(user) {
       role: user.role,
       institution: institutionId,
       institutions,
+      v: user.refreshTokenVersion || 0,
+      ...extraClaims,
     },
     process.env.JWT_ACCESS_SECRET,
-    { expiresIn: process.env.ACCESS_TOKEN_TTL || '15m' }
+    { expiresIn }
   );
 }
 

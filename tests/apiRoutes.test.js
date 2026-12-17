@@ -12,8 +12,11 @@ function discoverApiRoutes() {
       .map((match) => [match[1], match[2]])
   );
   const mounts = new Map(
-    [...appSource.matchAll(/app\.use\(['"]\/api([^'"]*)['"],\s*(\w+)\)/g)]
-      .map((match) => [routeModules.get(match[2]), `/api${match[1]}`])
+    [...appSource.matchAll(/app\.use\(['"]\/api([^'"]*)['"],([^\n]+)\)/g)]
+      .map((match) => {
+        const routeVariable = match[2].match(/(\w+Routes)\s*$/)?.[1];
+        return [routeModules.get(routeVariable), `/api${match[1]}`];
+      })
   );
   const routesDirectory = path.join(__dirname, '../routes');
   const routes = [];
@@ -48,8 +51,12 @@ function discoverApiRoutes() {
 
 function expectedUnauthenticatedStatus(route) {
   if (route.path === '/api/health') return [200];
+  if (route.path === '/api/privacy/notice') return [200];
   if (route.path === '/api/ready') return [200, 503];
   if (route.path === '/api/auth/ldap-status') return [200];
+  if (route.path === '/api/auth/saml/status') return [200];
+  if (route.path === '/api/auth/saml/metadata' || route.path === '/api/auth/saml/login') return [503];
+  if (route.path.startsWith('/api/scim/')) return [401, 503];
   if (route.path === '/api/endpoint-collector/snapshot') return [401, 503];
   if (route.path === '/api/deployment-callbacks/status') return [401, 503];
   if (['/api/auth/login', '/api/auth/forgot-password', '/api/auth/reset-password'].includes(route.path)) return [400];

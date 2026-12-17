@@ -1,5 +1,12 @@
 const mongoose = require('mongoose');
 
+const seatTransferSchema = new mongoose.Schema({
+  from: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  to: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  transferredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  transferredAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 /**
  * ASSUMPTIONS:
  * - Seats are tracked as an embedded array rather than a separate collection, since a seat
@@ -19,6 +26,7 @@ const seatAssignmentSchema = new mongoose.Schema(
     assignedDate: { type: Date, default: Date.now },
     assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String, trim: true },   
+    transferHistory: { type: [seatTransferSchema], default: [] },
   },
   { _id: true, timestamps: true }
 );
@@ -68,5 +76,6 @@ licenseSchema.set('toObject', { virtuals: true });
 licenseSchema.set('toJSON', { virtuals: true });
 
 licenseSchema.index({ name: 'text', vendor: 'text' });
+licenseSchema.index({ institution: 1, expirationDate: 1 });
 
 module.exports = mongoose.model('License', licenseSchema);

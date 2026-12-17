@@ -1,14 +1,20 @@
 const express = require('express');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const validate = require('../middleware/validate');
-const { createUserSchema } = require('../utils/schemas');
+const { createUserSchema, userBulkActionSchema, userTargetSchema, impersonationSchema } = require('../utils/schemas');
 const controller = require('../controllers/userAdminController');
+const operations = require('../controllers/userOperationsController');
 
 const router = express.Router();
 router.use(requireAuth);
 router.get('/', requireRole('admin', 'superadmin'), controller.list);
 router.post('/', requireRole('admin', 'superadmin'), validate(createUserSchema), controller.create);
 router.use(requireRole('admin', 'superadmin'));
+router.post('/bulk-actions', validate(userBulkActionSchema), operations.bulkAction);
+router.get('/:id/assigned-items', operations.assignedItems);
+router.post('/:id/transfer-inventory', validate(userTargetSchema), operations.transferInventory);
+router.post('/:id/merge', validate(userTargetSchema), operations.merge);
+router.post('/:id/impersonate', validate(impersonationSchema), operations.impersonate);
 router.patch('/:id', controller.update);
 router.delete('/:id', controller.remove);
 module.exports = router;

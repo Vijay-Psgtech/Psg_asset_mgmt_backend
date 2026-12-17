@@ -1,0 +1,4 @@
+FICTIONAL ASSET DEMONSTRATION DOCUMENT
+Asset: Demo Phone 04
+Asset tag: DEMO-PSGMED-01
+This sample document contains no real institutional or personal information.

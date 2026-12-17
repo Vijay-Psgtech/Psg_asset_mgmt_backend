@@ -4,6 +4,7 @@ const Assignment = require('../models/Assignment');
 const Accessory = require('../models/Accessory');
 const Consumable = require('../models/Consumable');
 const License = require('../models/License');
+const Component = require('../models/Component');
 const User = require('../models/User');
 const Ticket = require('../models/Ticket');
 const Institution = require('../models/Institution');
@@ -44,7 +45,7 @@ exports.getSummary = async (req, res, next) => {
       ticketAggregationScope.institution = new mongoose.Types.ObjectId(ticketAggregationScope.institution);
     }
 
-    const [totalAssets, statusAgg, activeAssignments, overdueAssignments, totalLicenses, totalAccessories, totalConsumables, totalPeople, categoryAgg, ticketStatusAgg] = await Promise.all([
+    const [totalAssets, statusAgg, activeAssignments, overdueAssignments, totalLicenses, totalAccessories, totalConsumables, totalComponents, totalPeople, categoryAgg, ticketStatusAgg] = await Promise.all([
       Asset.countDocuments(assetScope),
       Asset.aggregate([{ $match: assetAggregationScope }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
       Assignment.countDocuments({ ...assignmentScope, status: 'assigned' }),
@@ -52,6 +53,7 @@ exports.getSummary = async (req, res, next) => {
       License.countDocuments(institutionScope),
       Accessory.countDocuments(institutionScope),
       Consumable.countDocuments(institutionScope),
+      Component.countDocuments(institutionScope),
       User.countDocuments({ ...institutionScope, active: true, deletedAt: null }),
       Asset.aggregate([{ $match: assetAggregationScope }, { $group: { _id: '$category', count: { $sum: 1 } } }, { $sort: { count: -1 } }]),
       ticketDashboardEnabled
@@ -91,7 +93,7 @@ exports.getSummary = async (req, res, next) => {
       ticketDashboardEnabled,
       openTickets,
       ticketsByStatus,
-      totals: { licenses: totalLicenses, accessories: totalAccessories, consumables: totalConsumables, people: totalPeople },
+      totals: { licenses: totalLicenses, accessories: totalAccessories, consumables: totalConsumables, components: totalComponents, people: totalPeople },
       byCategory: categoryAgg.reduce((acc, item) => { acc[item._id || 'Other'] = item.count; return acc; }, {}),
     });
   } catch (err) {

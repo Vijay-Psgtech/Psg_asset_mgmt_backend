@@ -21,6 +21,7 @@ import {
   WorkflowRequest,
 } from './helpers/integrationApp.mjs';
 import { runMaintenanceTicketJob } from '../services/maintenanceTicketJob.js';
+import Kit from '../models/Kit.js';
 
 const records = [
   User,
@@ -116,6 +117,58 @@ describe('allocation and transfer workflows', () => {
       expect(response.status).toBe(409);
       expect(await Assignment.countDocuments({ asset: asset._id })).toBe(0);
     }
+  });
+
+  it('blocks checkout when the institution configures available assets as undeployable', async () => {
+    const institution = await createTestInstitution();
+    institution.configuration.assetStatusLabels = [{ status: 'available', label: 'Waiting for repair', category: 'undeployable', color: '#b91c1c' }];
+    await institution.save();
+    const admin = await createRoleUser('admin', institution);
+    const asset = await createTestAsset(institution);
+
+    const response = await withAuth('POST', '/api/assignments/checkout', admin)
+      .send({ assetId: asset._id.toString(), assignedTo: { name: 'Employee' } });
+
+    expect(response.status).toBe(409);
+    expect(response.body.message).toMatch(/status type does not allow/i);
+    expect(await Assignment.countDocuments({ asset: asset._id })).toBe(0);
+    expect((await Asset.findById(asset._id)).status).toBe('available');
+
+    const employee = await createRoleUser('employee', institution);
+    const workflowRequest = await withAuth('POST', '/api/requests', employee).send({ assetId: asset._id.toString() });
+    expect(workflowRequest.status).toBe(409);
+    const legacyRequest = await withAuth('POST', '/api/asset-requests', employee).send({ assetId: asset._id.toString() });
+    expect(legacyRequest.status).toBe(409);
+
+    const kit = await Kit.create({ institution: institution._id, name: 'Restricted kit', items: [{ name: asset.name, asset: asset._id, quantity: 1 }] });
+    const kitCheckout = await withAuth('POST', `/api/kits/${kit._id}/checkout`, admin).send({ assignedTo: { name: 'Kit recipient' } });
+    expect(kitCheckout.status).toBe(409);
+    expect(await Assignment.countDocuments({ asset: asset._id })).toBe(0);
+    expect((await Asset.findById(asset._id)).status).toBe('available');
+  });
+
+  it('uses configured maintenance types and protects types that are in use', async () => {
+    const institution = await createTestInstitution();
+    institution.configuration.maintenanceTypes = ['Calibration'];
+    await institution.save();
+    const admin = await createRoleUser('admin', institution);
+    const technician = await createRoleUser('service_technician', institution);
+    const typeList = await withAuth('GET', '/api/maintenance/types', technician);
+    expect(typeList.status).toBe(200);
+    expect(typeList.body.types).toEqual(['Calibration']);
+    const asset = await createTestAsset(institution);
+    const created = await withAuth('POST', '/api/maintenance', admin)
+      .send({ assetId: asset._id.toString(), type: 'Calibration', title: 'Annual calibration' });
+    expect(created.status).toBe(201);
+    expect(created.body.type).toBe('Calibration');
+
+    const invalidType = await withAuth('POST', '/api/maintenance', admin)
+      .send({ assetId: asset._id.toString(), type: 'Repair', title: 'Unsupported type' });
+    expect(invalidType.status).toBe(400);
+
+    const removeInUse = await withAuth('PATCH', '/api/setup', admin)
+      .send({ maintenanceTypes: ['Repair'] });
+    expect(removeInUse.status).toBe(409);
   });
 
   it('checks out multiple assets atomically and rolls back every item when one is unavailable', async () => {

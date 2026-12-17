@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requirePermission } = require('../middleware/auth');
 
 const requestWithToken = (token) => ({ headers: { authorization: `Bearer ${token}` } });
 
@@ -59,4 +59,20 @@ test('reports missing token configuration as a server error', async () => {
     if (originalSecret === undefined) delete process.env.JWT_ACCESS_SECRET;
     else process.env.JWT_ACCESS_SECRET = originalSecret;
   }
+});
+
+test('grants custom action permissions only from a group in the active institution', () => {
+  const middleware = requirePermission('assets.create', ['admin']);
+  const user = {
+    role: 'employee',
+    institution: { _id: '507f1f77bcf86cd799439011' },
+    permissionGroups: [{ institution: { _id: '507f1f77bcf86cd799439011' }, permissions: ['assets.create'] }],
+  };
+  let allowed = false;
+  middleware({ user }, {}, (error) => { if (error) throw error; allowed = true; });
+  assert.equal(allowed, true);
+
+  let denied;
+  middleware({ user: { ...user, permissionGroups: [{ institution: { _id: '507f1f77bcf86cd799439012' }, permissions: ['assets.create'] }] } }, {}, (error) => { denied = error; });
+  assert.equal(denied.status, 403);
 });

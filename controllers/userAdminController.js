@@ -56,7 +56,7 @@ function assertAdminCanManageUser(admin, user, changes = {}) {
 
 exports.list = async (req, res, next) => {
   try {
-    const { search, role, active, deleted } = req.query;
+    const { search, role, active, deleted, loginEnabled } = req.query;
     const filter = {};
     if (req.user?.role === 'admin') {
       const institutionId = req.user.institution?._id?.toString?.()
@@ -76,6 +76,7 @@ exports.list = async (req, res, next) => {
     }
     if (role && role !== 'all') filter.role = role;
     if (active !== undefined && active !== 'all') filter.active = active === 'true';
+    if (loginEnabled !== undefined && loginEnabled !== 'all') filter.loginEnabled = loginEnabled === 'true' ? { $ne: false } : false;
     if (deleted !== undefined && deleted !== 'all') filter.deletedAt = deleted === 'true' ? { $ne: null } : null;
     if (search) {
       const searchFilter = {
@@ -94,6 +95,7 @@ exports.list = async (req, res, next) => {
 exports.create = async (req, res, next) => {
   try {
     const { name, email, password, menuAccess, institutionId } = req.body;
+    const loginEnabled = req.body.loginEnabled !== false;
     const role = req.body.role || 'asset_user';
     const normalizedEmail = email.toLowerCase().trim();
 
@@ -124,6 +126,7 @@ exports.create = async (req, res, next) => {
       name: name.trim(),
       email: normalizedEmail,
       password,
+      loginEnabled,
       role,
       institution: activeInstitutionId || null,
       institutions: activeInstitutionId ? [activeInstitutionId] : [],
@@ -154,6 +157,9 @@ exports.update = async (req, res, next) => {
       if (typeof req.body.name !== 'string' || req.body.name.trim().length < 2) throw new ValidationError('Name must be at least 2 characters');
       user.name = req.body.name.trim();
     }
+    for (const field of ['department', 'manager', 'location', 'phone', 'website']) {
+      if (req.body[field] !== undefined) user[field] = String(req.body[field]).trim();
+    }
     if (req.body.email !== undefined) {
       const email = req.body.email.toLowerCase().trim();
       if (!/^\S+@\S+\.\S+$/.test(email)) throw new ValidationError('A valid email is required');
@@ -179,7 +185,14 @@ exports.update = async (req, res, next) => {
     }
     if (req.body.active !== undefined) {
       if (typeof req.body.active !== 'boolean') throw new ValidationError('active must be a boolean');
+      if (user.active !== req.body.active) user.refreshTokenVersion += 1;
       user.active = req.body.active;
+    }
+    if (req.body.loginEnabled !== undefined) {
+      if (typeof req.body.loginEnabled !== 'boolean') throw new ValidationError('loginEnabled must be a boolean');
+      if (req.body.loginEnabled && !req.body.password && !user.password) throw new ValidationError('Set a password before enabling login');
+      user.loginEnabled = req.body.loginEnabled;
+      if (!req.body.loginEnabled) user.refreshTokenVersion += 1;
     }
     if (req.body.password !== undefined) {
       if (req.body.password.length < 8 || req.body.password.length > 128) {

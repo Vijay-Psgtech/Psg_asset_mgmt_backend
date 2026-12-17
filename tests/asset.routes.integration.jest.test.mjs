@@ -52,7 +52,7 @@ describe('asset route RBAC', () => {
     }
 
     const cases = [
-      { method: 'GET', path: '/api/assets', allowedRoles: roles, expectedAllowed: 200 },
+      { method: 'GET', path: '/api/assets', allowedRoles: ['admin', 'superadmin', 'asset_manager', 'auditor'], expectedAllowed: 200 },
       {
         method: 'POST',
         path: '/api/assets',

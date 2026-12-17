@@ -63,9 +63,17 @@ const assignmentSchema = new mongoose.Schema(
       default: 'not_required',
       index: true,
     },
+    acceptanceTerms: { type: String, trim: true, maxlength: 10000, default: '' },
     acceptedAt: { type: Date, default: null },
+    acceptanceSignature: { type: String, default: null, select: false, maxlength: 140000 },
+    acceptanceSignatureHash: { type: String, default: null, select: true },
+    acceptanceSigner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: { transform: (doc, value) => { delete value.acceptanceSignature; return value; } },
+    toObject: { transform: (doc, value) => { delete value.acceptanceSignature; return value; } },
+  }
 );
 
 // Keep status honest: flip to overdue automatically when read past dueDate.

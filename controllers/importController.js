@@ -1,5 +1,6 @@
 const QRCode = require('qrcode');
 const Asset = require('../models/Asset');
+const Institution = require('../models/Institution');
 const { getNextAssetTagDetails } = require('../utils/assetTag');
 const { CATEGORIES, STATUSES } = require('../models/Asset');
 const { ValidationError, ConflictError, ForbiddenError } = require('../utils/errors');
@@ -37,6 +38,12 @@ exports.importAssets = async (req, res, next) => {
     const institutionId = tenantFilter.institution || body.institutionId;
     if (!institutionId) throw new ForbiddenError('Select an institution before importing assets');
 
+    const institution = await Institution.findById(institutionId).select('configuration.assetCategories');
+    if (!institution) throw new ValidationError('Institution not found');
+    const configuredCategories = institution.configuration?.assetCategories?.length
+      ? [...institution.configuration.assetCategories] : [...CATEGORIES];
+    const categoryLookup = new Map(configuredCategories.map((category) => [category.toLocaleLowerCase('en-US'), category]));
+    const newCategories = [];
     const preparedRecords = [];
     const requestedTags = new Set();
     for (const [index, record] of records.entries()) {
@@ -47,16 +54,24 @@ exports.importAssets = async (req, res, next) => {
         || Array.isArray(record)
         || typeof record.name !== 'string'
         || !record.name.trim()
-        || !CATEGORIES.includes(record.category)
+        || typeof record.category !== 'string'
+        || !record.category.trim()
       ) {
         throw new ValidationError('Each asset requires a name and valid category');
       }
       if (record.status && !STATUSES.includes(record.status)) {
         throw new ValidationError(`Invalid asset status: ${record.status}`);
       }
+      const categoryKey = record.category.trim().toLocaleLowerCase('en-US');
+      if (!categoryLookup.has(categoryKey)) {
+        categoryLookup.set(categoryKey, record.category.trim());
+        configuredCategories.push(record.category.trim());
+        newCategories.push(record.category.trim());
+      }
       const importedFields = Object.fromEntries(IMPORTABLE_FIELDS
         .filter((field) => record[field] !== undefined)
         .map((field) => [field, record[field]]));
+      importedFields.category = categoryLookup.get(categoryKey);
       if (importedFields.assetTag) {
         if (typeof importedFields.assetTag !== 'string' || !importedFields.assetTag.trim()) {
           throw new ValidationError('Asset tags must be non-empty strings');
@@ -75,6 +90,9 @@ exports.importAssets = async (req, res, next) => {
       });
       await validationAsset.validate();
       preparedRecords.push(importedFields);
+    }
+    if (configuredCategories.length > 100) {
+      throw new ValidationError('An institution can have at most 100 inventory categories');
     }
 
     importStage = 'allocate_asset_tags';
@@ -105,6 +123,14 @@ exports.importAssets = async (req, res, next) => {
         const duplicates = existingAssets.map((asset) => asset.assetTag);
         throw new ConflictError(`Asset tags already exist for this institution: ${duplicates.join(', ')}`);
       }
+    }
+
+    if (newCategories.length) {
+      await Institution.updateOne(
+        { _id: institutionId },
+        { $set: { 'configuration.assetCategories': configuredCategories } },
+        { runValidators: true },
+      );
     }
 
     const assets = [];

@@ -54,7 +54,7 @@ const update = asyncHandler(async (req, res) => {
   const updateOperation = enabled
     ? { $pull: { disabledModules: key }, $set: { modulesUpdatedBy: req.user._id } }
     : { $addToSet: { disabledModules: key }, $set: { modulesUpdatedBy: req.user._id } };
-  const institution = await Institution.findByIdAndUpdate(institutionId, updateOperation, { new: true })
+  const institution = await Institution.findByIdAndUpdate(institutionId, updateOperation, { returnDocument: 'after' })
     .select('disabledModules');
   if (!institution) throw new NotFoundError('Institution not found');
 

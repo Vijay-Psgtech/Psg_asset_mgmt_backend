@@ -15,6 +15,7 @@ const notifications = require('../utils/notifications');
 const logger = require('../utils/logger');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticateLdap, isLdapEnabled } = require('../services/ldapAuthentication');
+const { createSamlClient, samlConfigurationIssues } = require('../services/samlAuthentication');
 
 const REFRESH_COOKIE = 'refresh_token';
 const cookieOpts = () => ({
@@ -100,17 +101,38 @@ const register = asyncHandler(async (req, res) => {
 const login = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const { password, institutionId, authSource = 'local' } = req.body;
-  const user = await User.findOne({ email, deletedAt: null }).select('+password');
+  let user = await User.findOne({ email, deletedAt: null }).select('+password');
   req.institution = user?.institution || null;
+  const directoryUser = authSource === 'ldap' ? await authenticateLdap(email, password) : null;
   const authenticated = authSource === 'ldap'
-    ? await authenticateLdap(email, password)
-    : Boolean(user && await user.comparePassword(password));
+    ? Boolean(directoryUser)
+    : Boolean(user && user.loginEnabled !== false && await user.comparePassword(password));
+
+  if (!user && authenticated && authSource === 'ldap' && process.env.LDAP_AUTO_PROVISION === 'true') {
+    const targetInstitution = process.env.LDAP_DEFAULT_INSTITUTION_ID;
+    if (!targetInstitution || !/^[a-fA-F0-9]{24}$/.test(targetInstitution)) {
+      throw new ServiceUnavailableError('LDAP auto-provisioning requires LDAP_DEFAULT_INSTITUTION_ID', { expose: true });
+    }
+    const institution = await Institution.findOne({ _id: targetInstitution, status: 'active' });
+    if (!institution) throw new ServiceUnavailableError('LDAP auto-provisioning institution is unavailable', { expose: true });
+    user = await User.create({
+      name: directoryUser.name,
+      email: directoryUser.email,
+      password: crypto.randomBytes(48).toString('base64url'),
+      provisioningSource: 'ldap',
+      role: 'asset_user',
+      institution: institution._id,
+      institutions: [institution._id],
+    });
+    req.institution = institution;
+    await recordAudit({ req, action: 'create', entityType: 'User', entityId: user._id, entityLabel: user.email, changes: { provisionedBy: 'LDAP', role: 'asset_user' } });
+  }
 
   if (!user || !authenticated) {
     await recordAudit({ req, action: 'login_failed', entityType: 'Auth', entityLabel: email });
     throw new UnauthorizedError('Invalid email or password');
   }
-  if (!user.active) throw new UnauthorizedError('Account is disabled');
+  if (!user.active || user.loginEnabled === false) throw new UnauthorizedError('Account is disabled');
   if (typeof user.populate === 'function') await user.populate('institution institutions permissionGroups');
 
   const { institution, institutions } = await resolveUserInstitution(user, institutionId);
@@ -134,6 +156,57 @@ const ldapStatus = asyncHandler(async (req, res) => {
   res.json({ enabled: isLdapEnabled() });
 });
 
+const samlStatus = asyncHandler(async (req, res) => {
+  res.json({ enabled: samlConfigurationIssues().length === 0, provider: 'Microsoft Entra ID', missing: samlConfigurationIssues() });
+});
+
+const samlMetadata = asyncHandler(async (req, res) => {
+  const issues = samlConfigurationIssues();
+  if (issues.length) throw new ServiceUnavailableError(`SAML is not configured: ${issues.join(', ')}`, { expose: true });
+  const saml = await createSamlClient();
+  const metadata = saml.generateServiceProviderMetadata(null, process.env.SAML_SP_PUBLIC_CERT || null);
+  res.type('application/xml').send(metadata);
+});
+
+const samlLogin = asyncHandler(async (req, res) => {
+  const issues = samlConfigurationIssues();
+  if (issues.length) throw new ServiceUnavailableError(`SAML is not configured: ${issues.join(', ')}`, { expose: true });
+  const saml = await createSamlClient();
+  const relayState = crypto.randomBytes(24).toString('base64url');
+  const url = await saml.getAuthorizeUrlAsync(relayState, {});
+  res.redirect(302, url);
+});
+
+const samlCallback = asyncHandler(async (req, res) => {
+  let profile;
+  try {
+    const saml = await createSamlClient();
+    ({ profile } = await saml.validatePostResponseAsync(req.body || {}));
+  } catch {
+    throw new UnauthorizedError('SAML response could not be verified');
+  }
+  const attribute = process.env.SAML_EMAIL_ATTRIBUTE || 'email';
+  const rawEmail = profile?.[attribute] || profile?.email || profile?.nameID;
+  const email = String(Array.isArray(rawEmail) ? rawEmail[0] : rawEmail || '').trim().toLowerCase();
+  if (!email) throw new UnauthorizedError('SAML identity did not include an email address');
+  const user = await User.findOne({ email, active: true, loginEnabled: { $ne: false }, deletedAt: null }).populate('institution institutions permissionGroups');
+  if (!user) {
+    await recordAudit({ req, action: 'login_failed', entityType: 'Auth', entityLabel: email });
+    throw new UnauthorizedError('No active local account matches this SAML identity');
+  }
+  const { institution, institutions } = await resolveUserInstitution(user);
+  user.institution = institution ? institution._id : null;
+  user.institutions = institutions.map((item) => item._id || item.id);
+  if (institution) await user.save();
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user);
+  res.cookie(REFRESH_COOKIE, refreshToken, cookieOpts());
+  req.user = user;
+  req.institution = user.institution;
+  await recordAudit({ req, action: 'login', entityType: 'Auth', entityId: user._id, entityLabel: user.email, changes: { authSource: 'saml' } });
+  res.redirect(302, process.env.CLIENT_URL || 'http://localhost:5173');
+});
+
 const requestPasswordReset = asyncHandler(async (req, res) => {
   if (!notifications.isPasswordResetDeliveryConfigured()) {
     logger.warn('password_reset_email_not_configured', {
@@ -146,7 +219,13 @@ const requestPasswordReset = asyncHandler(async (req, res) => {
   }
 
   const email = String(req.body.email || '').trim().toLowerCase();
-  const user = await User.findOne({ email, deletedAt: null, active: true });
+  const user = await User.findOne({
+    email,
+    deletedAt: null,
+    active: true,
+    loginEnabled: { $ne: false },
+    $or: [{ provisioningSource: 'local' }, { provisioningSource: { $exists: false } }],
+  });
 
   if (user) {
     const token = crypto.randomBytes(32).toString('hex');
@@ -188,12 +267,13 @@ const resetPassword = asyncHandler(async (req, res) => {
       passwordResetExpires: { $gt: new Date() },
       deletedAt: null,
       active: true,
+      loginEnabled: { $ne: false },
     },
     {
       $set: { password: passwordHash, passwordResetTokenHash: null, passwordResetExpires: null },
       $inc: { refreshTokenVersion: 1 },
     },
-    { new: false }
+    { returnDocument: 'before' }
   );
 
   if (!user) throw new ValidationError('This password reset link is invalid or has expired. Request a new one.');
@@ -218,7 +298,7 @@ const refresh = asyncHandler(async (req, res) => {
     user = await user.populate('institution institutions permissionGroups');
   }
 
-  if (!user || user.deletedAt || !user.active || user.refreshTokenVersion !== payload.v) {
+  if (!user || user.deletedAt || !user.active || user.loginEnabled === false || user.refreshTokenVersion !== payload.v) {
     res.clearCookie(REFRESH_COOKIE, { path: '/' });
     throw new UnauthorizedError('Refresh token no longer valid');
   }
@@ -330,7 +410,12 @@ const updateProfile = asyncHandler(async (req, res) => {
   if (phone !== undefined) req.user.phone = phone.trim();
   if (website !== undefined) req.user.website = website.trim();
   if (avatar !== undefined) req.user.avatar = avatar;
-  if (preferences !== undefined) req.user.preferences = { ...req.user.preferences?.toObject?.(), ...preferences };
+  if (preferences !== undefined) {
+    if (preferences.locale !== undefined && !['en', 'hi', 'ta'].includes(preferences.locale)) {
+      throw new ValidationError('Language must be en, hi, or ta');
+    }
+    req.user.preferences = { ...req.user.preferences?.toObject?.(), ...preferences };
+  }
   await req.user.save();
   res.json({ user: req.user.toSafeJSON() });
 });
@@ -339,6 +424,10 @@ module.exports = {
   register,
   login,
   ldapStatus,
+  samlStatus,
+  samlMetadata,
+  samlLogin,
+  samlCallback,
   requestPasswordReset,
   resetPassword,
   refresh,

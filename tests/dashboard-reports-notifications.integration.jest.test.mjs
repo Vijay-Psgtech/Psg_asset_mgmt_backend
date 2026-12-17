@@ -12,6 +12,7 @@ import {
   createTestInstitution,
   createTestUser,
   Consumable,
+  Component,
   disconnect,
   EmailOutbox,
   License,
@@ -31,6 +32,7 @@ const records = [
   Assignment,
   Accessory,
   Consumable,
+  Component,
   License,
   Maintenance,
   Notification,
@@ -77,6 +79,7 @@ describe('dashboard summary aggregations', () => {
     jest.spyOn(License, 'countDocuments').mockResolvedValue(0);
     jest.spyOn(Accessory, 'countDocuments').mockResolvedValue(0);
     jest.spyOn(Consumable, 'countDocuments').mockResolvedValue(0);
+    jest.spyOn(Component, 'countDocuments').mockResolvedValue(0);
     jest.spyOn(User, 'countDocuments').mockResolvedValue(0);
     jest.spyOn(Maintenance, 'countDocuments').mockResolvedValue(0);
     const res = { json: jest.fn() };
@@ -102,7 +105,7 @@ describe('dashboard summary aggregations', () => {
         resolved: 0,
         closed: 0,
       },
-      totals: { licenses: 0, accessories: 0, consumables: 0, people: 0 },
+      totals: { licenses: 0, accessories: 0, consumables: 0, components: 0, people: 0 },
       byCategory: {},
     });
   });
@@ -166,7 +169,7 @@ describe('dashboard summary aggregations', () => {
         resolved: 0,
         closed: 0,
       },
-      totals: { licenses: 1, accessories: 1, consumables: 1, people: 2 },
+      totals: { licenses: 1, accessories: 1, consumables: 1, components: 0, people: 2 },
       byCategory: { Laptop: 2, Monitor: 1 },
     });
   });
@@ -193,7 +196,7 @@ describe('dashboard summary aggregations', () => {
         resolved: 0,
         closed: 0,
       },
-      totals: { licenses: 0, accessories: 0, consumables: 0, people: 1 },
+      totals: { licenses: 0, accessories: 0, consumables: 0, components: 0, people: 1 },
       byCategory: {},
     });
   });

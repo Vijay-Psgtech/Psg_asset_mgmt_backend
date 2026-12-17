@@ -5,8 +5,14 @@ const asyncHandler = require('../utils/asyncHandler');
 const { recordAudit } = require('../utils/audit');
 const { createApiToken } = require('../services/apiTokens');
 
-exports.list = asyncHandler(async (req, res) => {
+const requireSelectedInstitution = (req) => {
   const institution = scopeInstitution(req, {}).institution;
+  if (!institution) throw new ForbiddenError('Select an institution before managing API tokens');
+  return institution;
+};
+
+exports.list = asyncHandler(async (req, res) => {
+  const institution = requireSelectedInstitution(req);
   const records = await ApiToken.find({ user: req.user._id, institution })
     .select('-tokenHash')
     .sort({ createdAt: -1 })
@@ -16,7 +22,7 @@ exports.list = asyncHandler(async (req, res) => {
 
 exports.create = asyncHandler(async (req, res) => {
   if (req.apiToken) throw new ForbiddenError('API tokens cannot create other API tokens');
-  const institution = scopeInstitution(req, {}).institution;
+  const institution = requireSelectedInstitution(req);
   const { record, token } = await createApiToken({
     user: req.user._id,
     institution,
@@ -38,11 +44,11 @@ exports.create = asyncHandler(async (req, res) => {
 
 exports.revoke = asyncHandler(async (req, res) => {
   if (req.apiToken) throw new ForbiddenError('API tokens cannot revoke other API tokens');
-  const institution = scopeInstitution(req, {}).institution;
+  const institution = requireSelectedInstitution(req);
   const record = await ApiToken.findOneAndUpdate(
     { _id: req.params.id, user: req.user._id, institution, revokedAt: null },
     { $set: { revokedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).select('_id name');
   if (!record) throw new NotFoundError('Active API token not found');
   await recordAudit({ req, action: 'delete', entityType: 'ApiToken', entityId: record._id, entityLabel: record.name });
