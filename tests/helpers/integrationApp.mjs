@@ -55,6 +55,7 @@ export const Assignment = require('../../models/Assignment');
 export const AuditLog = require('../../models/AuditLog');
 export const DepreciationEntry = require('../../models/DepreciationEntry');
 export const Consumable = require('../../models/Consumable');
+export const Component = require('../../models/Component');
 export const EmailOutbox = require('../../models/EmailOutbox');
 export const License = require('../../models/License');
 export const Maintenance = require('../../models/Maintenance');

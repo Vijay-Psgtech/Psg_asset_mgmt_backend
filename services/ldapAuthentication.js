@@ -72,11 +72,14 @@ async function authenticateLdap(email, password, env = process.env) {
     if (searchEntries.length !== 1) return false;
     const userDN = searchEntries[0].dn;
     if (typeof userDN !== 'string' || !userDN) return false;
+    const directoryEmail = String(searchEntries[0][config.emailAttribute] || '').trim().toLowerCase();
+    if (directoryEmail !== String(email).trim().toLowerCase()) return false;
+    const directoryName = String(searchEntries[0][config.nameAttribute] || '').trim();
 
     userClient = createLdapClient(config.url);
     try {
       await userClient.bind(userDN, password);
-      return true;
+      return { email: directoryEmail, name: directoryName || directoryEmail };
     } catch (error) {
       if (error instanceof InvalidCredentialsError || error.code === 49) return false;
       throw error;

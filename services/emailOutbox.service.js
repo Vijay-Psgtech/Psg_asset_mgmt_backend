@@ -16,7 +16,7 @@ async function processEmailQueue({ limit = 25 } = {}) {
     const job = await EmailOutbox.findOneAndUpdate(
       { _id: candidate._id, status: 'queued' },
       { $set: { status: 'processing', lastError: null }, $inc: { attempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!job) continue;
 

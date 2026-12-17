@@ -1,0 +1,4 @@
+FICTIONAL ASSET DEMONSTRATION DOCUMENT
+Asset: Demo Monitor 03
+Asset tag: DEMO-PSGIT-01
+This sample document contains no real institutional or personal information.

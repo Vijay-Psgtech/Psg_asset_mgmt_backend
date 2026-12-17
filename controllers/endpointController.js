@@ -77,7 +77,7 @@ exports.revokeCollectorCredential = asyncHandler(async (req, res) => {
   const endpoint = await Endpoint.findOneAndUpdate(
     { _id: req.params.id, institution },
     { $set: { collectorCredentialHash: null, lastCollectorRequestAt: null } },
-    { new: true },
+    { returnDocument: 'after' },
   ).select('_id');
   if (!endpoint) throw new NotFoundError('Endpoint not found');
   res.status(204).send();
@@ -118,7 +118,7 @@ exports.collectSnapshot = asyncHandler(async (req, res) => {
       ],
     },
     { $set: updates },
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!saved) throw new ConflictError('A newer signed snapshot was already processed');
   res.json({ endpoint: saved, receivedAt: saved.lastSeenAt, source: 'collector' });

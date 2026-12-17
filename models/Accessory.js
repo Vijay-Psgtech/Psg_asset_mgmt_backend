@@ -1,5 +1,12 @@
 const mongoose = require('mongoose');
 
+const transferEntrySchema = new mongoose.Schema({
+  from: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  to: { name: { type: String, required: true }, email: { type: String, trim: true, lowercase: true } },
+  transferredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  transferredAt: { type: Date, default: Date.now },
+}, { _id: false });
+
 /**
  * Accessories are non-serialized items issued by quantity (keyboards, mice, cables, dongles)
  * rather than tracked as individual serialized assets. A single accessory doc holds total
@@ -19,6 +26,7 @@ const accessoryCheckoutSchema = new mongoose.Schema(
     checkedOutBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     checkedInBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     notes: { type: String, trim: true },
+    transferHistory: { type: [transferEntrySchema], default: [] },
   },
   { _id: true, timestamps: true }
 );
@@ -27,7 +35,7 @@ const accessorySchema = new mongoose.Schema(
   {
     institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
     name: { type: String, required: true, trim: true }, // e.g. "USB-C Dock"
-    category: { type: String, trim: true },
+    category: { type: String, trim: true, maxlength: 80, required: true, default: 'Other' },
     manufacturer: { type: String, trim: true },
     modelNumber: { type: String, trim: true },
     totalQty: { type: Number, required: true, min: 0, default: 0 },

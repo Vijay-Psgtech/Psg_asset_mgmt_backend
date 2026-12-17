@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { MODULE_KEYS } = require('../utils/moduleCatalog');
+const { PERMISSION_KEYS } = require('../utils/permissionCatalog');
 
 const permissionGroupSchema = new mongoose.Schema({
   institution: { type: mongoose.Schema.Types.ObjectId, ref: 'Institution', required: true, index: true },
@@ -9,6 +10,7 @@ const permissionGroupSchema = new mongoose.Schema({
     type: [{ type: String, enum: [...MODULE_KEYS] }],
     default: [],
   },
+  permissions: { type: [{ type: String, enum: [...PERMISSION_KEYS] }], default: [] },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
 }, { timestamps: true });
 

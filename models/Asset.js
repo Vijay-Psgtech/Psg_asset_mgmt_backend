@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const CATEGORIES = ['Laptop', 'Desktop', 'Monitor', 'Phone', 'Tablet', 'Server', 'Networking', 'Peripheral', 'Software License', 'Other'];
-const STATUSES = ['available', 'assigned', 'in_maintenance', 'retired', 'lost', 'byod', 'archived', 'deleted', 'disposed'];
+const STATUSES = ['pending_deployment', 'available', 'assigned', 'in_maintenance', 'retired', 'lost', 'byod', 'archived', 'deleted', 'disposed'];
 const DOCUMENT_CATEGORIES = ['invoice', 'warranty', 'manual', 'insurance', 'other'];
 
 const documentSchema = new mongoose.Schema(
@@ -31,6 +31,7 @@ const assetSchema = new mongoose.Schema(
     serialNumber: { type: String, trim: true, index: true },
     serialNumberNormalized: { type: String, select: false },
     status: { type: String, enum: STATUSES, default: 'available', index: true },
+    maintenancePreviousStatus: { type: String, enum: STATUSES, default: null },
     disposedAt: { type: Date, default: null },
     nextAuditAt: { type: Date, default: null },
     lastAuditedAt: { type: Date, default: null },
@@ -47,6 +48,7 @@ const assetSchema = new mongoose.Schema(
     warrantyExpiry: { type: Date },
 
     location: { type: String, trim: true },
+    locationRecord: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null, index: true },
     notes: { type: String, trim: true },
 
     currentAssignment: { type: mongoose.Schema.Types.ObjectId, ref: 'Assignment', default: null },

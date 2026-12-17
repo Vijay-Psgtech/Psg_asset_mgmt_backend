@@ -2,7 +2,9 @@ const mongoose = require('mongoose');
 const WorkflowRequest = require('../models/WorkflowRequest');
 const Asset = require('../models/Asset');
 const User = require('../models/User');
+const InstitutionModel = require('../models/Institution');
 const allocationService = require('./allocation.service');
+const { assertAvailableStatusIsDeployable } = require('./assetStatusPolicy');
 const { ConflictError, ForbiddenError, NotFoundError, ValidationError } = require('../utils/errors');
 
 async function inTransaction(operation) {
@@ -35,6 +37,8 @@ async function createDraft({ institution, assetId, requester, note }) {
     const asset = await Asset.findOne({ _id: assetId, institution }).session(session);
     if (!asset) throw new NotFoundError('Asset not found');
     if (asset.status !== 'available') throw new ConflictError('This asset is not currently requestable');
+    const institutionConfig = await InstitutionModel.findById(institution).select('configuration.assetStatusLabels').session(session).lean();
+    assertAvailableStatusIsDeployable(institutionConfig?.configuration);
 
     const [request] = await WorkflowRequest.create([{
       institution,

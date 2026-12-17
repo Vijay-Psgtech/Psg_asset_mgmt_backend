@@ -1,7 +1,19 @@
 const Accessory = require('../models/Accessory');
+const Institution = require('../models/Institution');
 const { scopeInstitution } = require('../utils/institutionScope');
 const { ForbiddenError } = require('../utils/errors');
 const { paginateDerivedStatus } = require('../utils/paginateDerivedStatus');
+const { ValidationError, NotFoundError } = require('../utils/errors');
+
+const validateCategory = async (institutionId, category) => {
+  const institution = await Institution.findById(institutionId).select('configuration.assetCategories');
+  if (!institution) throw new NotFoundError('Institution not found');
+  const categories = institution.configuration?.assetCategories?.length
+    ? institution.configuration.assetCategories : require('../models/Asset').CATEGORIES;
+  const resolvedCategory = String(category || 'Other').trim();
+  if (!resolvedCategory || !categories.includes(resolvedCategory)) throw new ValidationError('Choose a configured inventory category');
+  return resolvedCategory;
+};
 
 // GET /api/accessories?status=Low Stock&search=dock&page=1&limit=20
 exports.getAccessories = async (req, res, next) => {
@@ -96,11 +108,12 @@ exports.createAccessory = async (req, res, next) => {
     const tenantScope = scopeInstitution(req, {});
     const institution = tenantScope.institution || req.body.institution;
     if (!institution) throw new ForbiddenError('Select an institution before creating accessories');
+    const resolvedCategory = await validateCategory(institution, category);
 
     const accessory = await Accessory.create({
       institution,
       name,
-      category,
+      category: resolvedCategory,
       manufacturer,
       modelNumber,
       totalQty: totalQty ?? 0,
@@ -124,11 +137,12 @@ exports.updateAccessory = async (req, res, next) => {
     editable.forEach((field) => {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     });
+    if (updates.category !== undefined) updates.category = await validateCategory(scopeInstitution(req, {}).institution, updates.category);
 
     const accessory = await Accessory.findOneAndUpdate(
       { _id: req.params.id, ...scopeInstitution(req, {}) },
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!accessory) return res.status(404).json({ message: 'Accessory not found' });
     res.json(accessory);
@@ -190,7 +204,7 @@ exports.checkoutAccessory = async (req, res, next) => {
           },
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!accessory) {
@@ -227,7 +241,7 @@ exports.checkinAccessory = async (req, res, next) => {
           'checkouts.$.updatedAt': now,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!accessory) {
       const existing = await Accessory.findOne({ _id: req.params.id, ...scopeInstitution(req, {}) })

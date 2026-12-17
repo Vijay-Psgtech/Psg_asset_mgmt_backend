@@ -47,7 +47,7 @@ exports.update = async (req, res, next) => {
     const item = await Eula.findOneAndUpdate(
       { _id: req.params.id, ...tenantScope },
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!item) return res.status(404).json({ message: 'EULA not found' });
     res.json(item);

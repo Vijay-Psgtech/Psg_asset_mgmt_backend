@@ -154,7 +154,7 @@ exports.updateLicense = async (req, res, next) => {
     const license = await License.findOneAndUpdate(
       { _id: req.params.id, ...scopeInstitution(req, {}) },
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!license) return res.status(404).json({ message: 'License not found' });
     res.json(license);

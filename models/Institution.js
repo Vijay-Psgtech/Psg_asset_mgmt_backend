@@ -27,10 +27,13 @@ const institutionSchema = new mongoose.Schema(
       auditIntervalDays: { type: Number, min: 1, max: 3650, default: 90 },
       assetCategories: { type: [String], default: () => CATEGORIES },
       assetModels: { type: [String], default: [] },
+      maintenanceTypes: { type: [String], default: () => ['Repair', 'Scheduled Service', 'Inspection', 'Upgrade', 'Other'] },
       assetStatusLabels: {
         type: [{
           status: { type: String, enum: STATUSES, required: true },
           label: { type: String, required: true, trim: true, maxlength: 60 },
+          category: { type: String, enum: ['deployable', 'undeployable', 'archived', 'pending'], default: 'undeployable' },
+          color: { type: String, match: /^#[0-9a-fA-F]{6}$/, default: '#64748b' },
         }],
         default: [],
       },
@@ -55,10 +58,12 @@ const institutionSchema = new mongoose.Schema(
         weekStartsOn: { type: Number, min: 0, max: 6, default: 1 },
         defaultDashboard: { type: String, enum: ['operations', 'personal'], default: 'operations' },
         requireAssetAcceptance: { type: Boolean, default: false },
+        assetAcceptanceTerms: { type: String, trim: true, maxlength: 10000, default: '' },
       },
       notificationSettings: {
         alertEmails: { type: [String], default: [] },
         warrantyReminderDays: { type: [Number], default: [90, 60, 30, 7] },
+        licenseReminderDays: { type: [Number], default: [90, 60, 30, 7] },
       },
       assetTag: {
         prefix: { type: String, trim: true, maxlength: 20, default: 'AST-' },

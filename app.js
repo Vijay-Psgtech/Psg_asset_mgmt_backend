@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const { createRateLimitStore, rateLimitRedisStatus } = require('./utils/rateLimitRedis');
 
 const authRoutes = require('./routes/authRoutes');
+const scimRoutes = require('./routes/scimRoutes');
 const assetRoutes = require('./routes/assetRoutes');
 const assignmentRoutes = require('./routes/assignmentRoutes');
 const maintenanceRoutes = require('./routes/maintenanceRoutes');
@@ -31,6 +32,7 @@ const calendarRoutes = require('./routes/calendarRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const messageRoutes = require('./routes/messageRoutes');
 const institutionRoutes = require('./routes/institutionRoutes');
+const locationRoutes = require('./routes/locationRoutes');
 const moduleRoutes = require('./routes/moduleRoutes');
 const vendorRoutes = require('./routes/vendorRoutes');
 const endpointRoutes = require('./routes/endpointRoutes');
@@ -39,6 +41,7 @@ const deploymentCallbackRoutes = require('./routes/deploymentCallbackRoutes');
 const approvalRoutes = require('./routes/approvalRoutes');
 const setupRoutes = require('./routes/setupRoutes');
 const adminToolsRoutes = require('./routes/adminToolsRoutes');
+const privacyRoutes = require('./routes/privacyRoutes');
 const permissionGroupRoutes = require('./routes/permissionGroupRoutes');
 const apiTokenRoutes = require('./routes/apiTokenRoutes');
 const ticketRoutes = require('./routes/ticketRoutes');
@@ -49,6 +52,11 @@ const { requireAuth } = require('./middleware/auth');
 const logger = require('./utils/logger');
 
 const app = express();
+
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy) {
+  app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true' ? 1 : trustProxy);
+}
 
 app.disable('x-powered-by');
 app.use(
@@ -78,7 +86,7 @@ app.use(
 
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: [...new Set([process.env.CLIENT_URL || 'http://localhost:5173', 'capacitor://localhost', 'http://localhost'])],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Credential-Id', 'X-Timestamp', 'X-Signature'],
@@ -92,6 +100,13 @@ app.use(express.json({
   },
 }));
 app.use(cookieParser());
+
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV === 'production' && !req.secure) {
+    return res.status(426).json({ error: 'HttpsRequired', message: 'Use HTTPS to access this service.' });
+  }
+  next();
+});
 
 app.use((req, res, next) => {
   req.requestId = crypto.randomUUID();
@@ -137,8 +152,10 @@ app.get('/api/ready', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/privacy', privacyRoutes);
+app.use('/api/scim/v2', scimRoutes);
 app.use('/api/modules', moduleRoutes);
-app.use('/api/admin-tools', adminToolsRoutes);
+app.use('/api/admin-tools', requireAuth, requireEnabledModule('setup-config'), adminToolsRoutes);
 app.use('/api/permission-groups', requireAuth, requireEnabledModule('settings'), permissionGroupRoutes);
 app.use('/api/api-tokens', apiTokenRoutes);
 app.use('/api/endpoint-collector', endpointCollectorRoutes);
@@ -201,6 +218,7 @@ app.use('/api/import', importRoutes);
 app.use('/api/calendar', calendarRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/institutions', institutionRoutes);
+app.use('/api/locations', requireAuth, requireEnabledModule('settings'), locationRoutes);
 app.use('/api/vendors', vendorRoutes);
 app.use('/api/endpoints', endpointRoutes);
 app.use('/api/approvals', approvalRoutes);

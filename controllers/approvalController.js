@@ -129,7 +129,7 @@ exports.review = asyncHandler(async (req, res) => {
   const reviewedRequest = await ApprovalRequest.findOneAndUpdate(
     reviewFilter,
     update,
-    { new: true, runValidators: true },
+    { returnDocument: 'after', runValidators: true },
   );
   if (!reviewedRequest) throw new ConflictError('This request was already reviewed');
   if (isFinal && reviewedRequest.relatedRecord) {

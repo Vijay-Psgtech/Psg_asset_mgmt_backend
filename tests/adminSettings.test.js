@@ -22,9 +22,11 @@ test('validates permission groups against installed module keys and unique membe
   const valid = permissionGroupSchema.safeParse({
     name: 'Inventory reviewers',
     modules: ['assets', 'inventory'],
+    permissions: ['assets.create', 'assignments.checkout'],
     memberIds: ['507f1f77bcf86cd799439011'],
   });
   assert.equal(valid.success, true);
+  assert.equal(permissionGroupSchema.safeParse({ name: 'Bad action', permissions: ['assets.ownEverything'] }).success, false);
   assert.equal(permissionGroupSchema.safeParse({
     name: 'Bad group',
     modules: ['unknown-module'],

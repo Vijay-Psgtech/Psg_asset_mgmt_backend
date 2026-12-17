@@ -40,6 +40,7 @@ exports.create = asyncHandler(async (req, res) => {
     name: req.body.name,
     description: req.body.description || '',
     modules: req.body.modules || [],
+    permissions: req.body.permissions || [],
     createdBy: req.user._id,
   });
   if (memberIds.length) {
@@ -59,6 +60,7 @@ exports.update = asyncHandler(async (req, res) => {
   if (req.body.name !== undefined) group.name = req.body.name;
   if (req.body.description !== undefined) group.description = req.body.description;
   if (req.body.modules !== undefined) group.modules = req.body.modules;
+  if (req.body.permissions !== undefined) group.permissions = req.body.permissions;
   await group.save();
   if (memberIds) {
     await User.updateMany({ institution, permissionGroups: group._id }, { $pull: { permissionGroups: group._id } });

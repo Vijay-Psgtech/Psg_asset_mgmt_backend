@@ -33,7 +33,8 @@ async function requireAuth(req, res, next) {
 
   try {
     const user = await User.findById(payload.sub).populate('institution institutions permissionGroups');
-    if (!user || user.deletedAt || !user.active) {
+    if (!user || user.deletedAt || !user.active || user.loginEnabled === false
+      || (payload.v !== undefined && user.refreshTokenVersion !== payload.v)) {
       throw new UnauthorizedError('Account not found or disabled');
     }
 
@@ -48,6 +49,14 @@ async function requireAuth(req, res, next) {
 
     req.user = user;
     req.institution = user.institution;
+    if (payload.impersonatorId) {
+      const allowlist = (process.env.ALLOW_USER_IMPERSONATION || '').split(',').map((email) => email.trim().toLowerCase()).filter(Boolean);
+      const actor = await User.findById(payload.impersonatorId).select('name email role active deletedAt');
+      if (!actor || actor.role !== 'superadmin' || !actor.active || actor.deletedAt || !allowlist.includes(actor.email.toLowerCase())) {
+        throw new UnauthorizedError('Impersonation session is no longer authorized');
+      }
+      req.impersonation = { actor: { id: actor._id, name: actor.name, email: actor.email }, reason: payload.impersonationReason || '' };
+    }
     return next();
   } catch (err) {
     return next(err);
@@ -60,6 +69,21 @@ function requireRole(...roles) {
     if (!req.user || !roles.includes(req.user.role)) {
       return next(new ForbiddenError('Insufficient permissions'));
     }
+    next();
+  };
+}
+
+function requirePermission(permission, defaultRoles = []) {
+  return (req, res, next) => {
+    if (req.apiToken) return next(new ForbiddenError('API tokens cannot access permission-restricted actions'));
+    if (!req.user) return next(new UnauthorizedError('Authentication required'));
+    if (req.user.role === 'superadmin' || defaultRoles.includes(req.user.role)) return next();
+    const institutionId = req.user.institution?._id?.toString?.() || req.user.institution?.toString?.();
+    const granted = (req.user.permissionGroups || []).some((group) => {
+      const groupInstitution = group?.institution?._id?.toString?.() || group?.institution?.toString?.();
+      return groupInstitution === institutionId && (group.permissions || []).includes(permission);
+    });
+    if (!granted) return next(new ForbiddenError(`Missing required permission: ${permission}`));
     next();
   };
 }
@@ -77,4 +101,4 @@ function requireInstitution(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, requireRole, requireInstitution };
+module.exports = { requireAuth, requireRole, requirePermission, requireInstitution };

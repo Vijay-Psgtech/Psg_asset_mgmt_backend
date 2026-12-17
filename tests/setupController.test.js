@@ -20,7 +20,7 @@ test('prevents removing an asset category while assets still use it', async () =
     }, {}, (error) => { forwardedError = error; });
 
     assert.equal(forwardedError?.name, 'ConflictError');
-    assert.equal(forwardedError?.message, 'Categories assigned to assets cannot be removed');
+    assert.equal(forwardedError?.message, 'Categories assigned to inventory items cannot be removed');
   } finally {
     Institution.findById = originalFindById;
     Asset.exists = originalAssetExists;

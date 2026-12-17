@@ -33,7 +33,7 @@ exports.update = asyncHandler(async (req, res) => {
     vendor = await Vendor.findOneAndUpdate(
       { _id: req.params.id, ...scopeInstitution(req, {}) },
       req.body,
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     );
   } catch (error) {
     if (error.code === 11000) throw new ConflictError('A vendor with this name already exists in this institution');

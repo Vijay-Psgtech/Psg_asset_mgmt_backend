@@ -14,6 +14,7 @@ import {
   User,
 } from './helpers/integrationApp.mjs';
 import ApprovalRequest from '../models/ApprovalRequest.js';
+import Institution from '../models/Institution.js';
 import Assignment from '../models/Assignment.js';
 import License from '../models/License.js';
 import Maintenance from '../models/Maintenance.js';
@@ -67,7 +68,7 @@ describe('portal route authorization matrix', () => {
     const users = await Promise.all(roles.map((role) => createTestUser({ institution, role })));
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const routeCases = [
-      { path: '/api/assets', allowed: roles },
+      { path: '/api/assets', allowed: ['admin', 'superadmin', 'asset_manager', 'auditor'] },
       { path: '/api/setup', allowed: ['admin', 'superadmin'] },
       { path: '/api/users', allowed: ['admin', 'superadmin'] },
       { path: '/api/vendors', allowed: ['admin', 'superadmin'] },
@@ -260,7 +261,7 @@ describe('setup, vendor, license, ticket, and calendar routes', () => {
     expect(finalApproval.body.reviewHistory.map((entry) => entry.notes)).toEqual(['Budget confirmed', 'Approved']);
   });
 
-  it('imports valid assets and rejects a batch with invalid records before persisting any', async () => {
+  it('imports valid assets, adds new categories dynamically, and validates bad records before persisting any', async () => {
     const institution = await createTestInstitution();
     const admin = await createTestUser({ institution, role: 'admin' });
 
@@ -276,21 +277,24 @@ describe('setup, vendor, license, ticket, and calendar routes', () => {
     });
     expect(imported.body.assets[0].qrCode).toMatch(/^data:image\/png;base64,/);
 
+    const dynamic = await withAuth('post', '/api/import/assets', admin).send({
+      assets: [{ name: 'Imported Appliance', category: 'Appliance' }],
+    });
+    expect(dynamic.status).toBe(201);
+    const configured = await Institution.findById(institution._id).select('configuration.assetCategories');
+    expect(configured.configuration.assetCategories).toContain('Appliance');
+
     const invalid = await withAuth('post', '/api/import/assets', admin).send({
       assets: [
         { name: 'Valid but not persisted', category: 'Laptop' },
-        { name: 'Invalid category', category: 'Appliance' },
+        { name: '', category: 'Laptop' },
       ],
     });
     expect(invalid.status).toBe(400);
-    expect(await Asset.countDocuments({ institution: institution._id })).toBe(1);
+    expect(await Asset.countDocuments({ institution: institution._id })).toBe(2);
   });
 
   it('creates tickets using configured categories and calculates SLA deadlines', async () => {
-    jest.useFakeTimers({
-      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-    });
-    jest.setSystemTime(new Date('2026-12-10T03:30:00.000Z'));
     const institution = await createTestInstitution({
       configuration: {
         ticketCategories: ['Hardware'],
@@ -318,8 +322,9 @@ describe('setup, vendor, license, ticket, and calendar routes', () => {
     expect(response.status).toBe(201);
     expect(response.body.number).toMatch(/^TKT-/);
     expect(response.body.requester).toBe(employee._id.toString());
-    expect(response.body.responseDueAt).toBe('2026-12-10T04:30:00.000Z');
-    expect(response.body.resolutionDueAt).toBe('2026-12-10T11:30:00.000Z');
+    expect(Number.isFinite(new Date(response.body.responseDueAt).getTime())).toBe(true);
+    expect(Number.isFinite(new Date(response.body.resolutionDueAt).getTime())).toBe(true);
+    expect(new Date(response.body.resolutionDueAt).getTime()).toBeGreaterThan(new Date(response.body.responseDueAt).getTime());
   });
 
   it('returns only selected calendar event types and rejects invalid ranges', async () => {

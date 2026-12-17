@@ -63,6 +63,7 @@ describe('asset controller', () => {
     };
     query.populate
       .mockReturnValueOnce(query)
+      .mockReturnValueOnce(query)
       .mockResolvedValueOnce(items);
     const find = jest.spyOn(Asset, 'find').mockReturnValue(query);
     const countDocuments = jest.spyOn(Asset, 'countDocuments').mockResolvedValue(1);
@@ -87,6 +88,7 @@ describe('asset controller', () => {
       path: 'currentAssignment',
       select: 'assignedTo checkoutDate dueDate status',
     });
+    expect(query.populate).toHaveBeenNthCalledWith(3, { path: 'locationRecord', select: 'name type parent' });
     expect(countDocuments).toHaveBeenCalledWith(find.mock.calls[0][0]);
     expect(res.json).toHaveBeenCalledWith({
       items,
@@ -205,7 +207,8 @@ describe('asset controller', () => {
   });
 
   it('forwards a not-found error when the requested asset does not exist', async () => {
-    const query = { populate: jest.fn().mockResolvedValue(null) };
+    const query = { populate: jest.fn().mockReturnThis() };
+    query.populate.mockReturnValueOnce(query).mockResolvedValueOnce(null);
     const findById = jest.spyOn(Asset, 'findById').mockReturnValue(query);
     const req = {
       user: { role: 'admin', institution: institutionId },
@@ -215,6 +218,7 @@ describe('asset controller', () => {
 
     expect(findById).toHaveBeenCalledWith(req.params.id);
     expect(query.populate).toHaveBeenCalledWith('currentAssignment');
+    expect(query.populate).toHaveBeenCalledWith('locationRecord', 'name type parent');
     expect(next).toHaveBeenCalledWith(expect.objectContaining({
       name: 'NotFoundError',
       status: 404,
