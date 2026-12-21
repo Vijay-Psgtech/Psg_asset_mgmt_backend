@@ -84,9 +84,17 @@ app.use(
   })
 );
 
+const allowedOrigins = [...new Set([process.env.CLIENT_URL || 'http://localhost:5173', 'capacitor://localhost', 'http://localhost'])];
+
 app.use(
   cors({
-    origin: [...new Set([process.env.CLIENT_URL || 'http://localhost:5173', 'capacitor://localhost', 'http://localhost'])],
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },  
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Credential-Id', 'X-Timestamp', 'X-Signature'],
