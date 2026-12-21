@@ -97,7 +97,7 @@ app.use(
     },  
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Credential-Id', 'X-Timestamp', 'X-Signature'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Credential-Id', 'X-Timestamp', 'X-Signature'],
     exposedHeaders: ['X-Request-Id'],
   })
 );

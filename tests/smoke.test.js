@@ -4,6 +4,18 @@ const request = require('supertest');
 const app = require('../app');
 const { loginSchema } = require('../utils/schemas');
 
+test('CORS preflight allows the client X-Requested-With header', async () => {
+  const response = await request(app)
+    .options('/api/auth/saml/status')
+    .set('Origin', 'http://localhost:5173')
+    .set('Access-Control-Request-Method', 'GET')
+    .set('Access-Control-Request-Headers', 'x-requested-with');
+
+  assert.equal(response.status, 204);
+  assert.equal(response.headers['access-control-allow-origin'], 'http://localhost:5173');
+  assert.match(response.headers['access-control-allow-headers'], /X-Requested-With/i);
+});
+
 test('login validation accepts null institution selections', () => {
   const parsed = loginSchema.safeParse({
     email: 'user@example.com',
